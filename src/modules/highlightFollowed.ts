@@ -1,4 +1,4 @@
-// src/modules/highlightFollowed.ts
+// 通过 FilterEngine 的页面变化通知，为缓存关注列表中的 UP 主添加高亮。
 import { Module } from '../types';
 import { showToast } from '../utils/toast';
 import { SELECTORS } from '../constants/selectors';
@@ -95,10 +95,8 @@ async function syncFollowList(force = false): Promise<void> {
     // 检查缓存
     const result = await chrome.storage.local.get([STORAGE_KEY_LIST, STORAGE_KEY_TIME]);
     
-    // 🔥 修复点：添加 'as number[]' 类型断言
     const cachedList = (result[STORAGE_KEY_LIST] || []) as number[];
     
-    // 强制转换为 number (虽然存储时是number，但为了保险)
     const lastUpdate = (result[STORAGE_KEY_TIME] || 0) as number;
     const now = Date.now();
 
@@ -110,7 +108,6 @@ async function syncFollowList(force = false): Promise<void> {
 
     if (force) showToast("🔄 开始同步关注列表...");
 
-    // ... (后面的代码保持不变) ...
     // 开始从 API 拉取
     let allFollowings: number[] = [];
     let page = 1;
@@ -183,26 +180,25 @@ function start() {
     
     // 初始化时尝试同步（读取缓存或更新）
     syncFollowList(false);
-
-    // 通过 FilterEngine 的统一 Observer 监听 DOM 变化
-    FilterEngine.getInstance().onMutation(() => {
-        if (!chrome.runtime?.id) {
-            isRunning = false;
-            return;
-        }
-        debouncedHighlight();
-    });
 }
 
 function stop() {
     isRunning = false;
     removeStyle();
-    // 实际项目中可以 disconnect observer，但因为我们是单页应用，
-    // 这里简单通过 isRunning 标志位让 highlight 函数空转即可。
+    // 页面变化只订阅一次；关闭后由 isRunning 阻止后续高亮。
 }
 
 export const HighlightFollowedModule: Module = {
     init: () => {
+        // 全页生命周期只订阅一次，开关切换不重复注册回调。
+        FilterEngine.getInstance().onMutation(() => {
+            if (!chrome.runtime?.id) {
+                isRunning = false;
+                return;
+            }
+            debouncedHighlight();
+        });
+
         // 1. 读取开关设置
         chrome.storage.sync.get([STORAGE_KEY_ENABLE], (result) => {
             const shouldEnable = result[STORAGE_KEY_ENABLE] !== undefined ? result[STORAGE_KEY_ENABLE] : true;

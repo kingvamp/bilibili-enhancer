@@ -1,3 +1,4 @@
+// 动态视频的数据获取与会话缓存，分页状态由 SpaceDynamicModule 显式持有。
 import { ApiService } from './api';
 import { extractBvid } from '../utils/dom';
 
@@ -15,62 +16,47 @@ export interface BiliDynamicVideo {
     author: string;
 }
 
-export class DynamicVideoService {
-    private static instance: DynamicVideoService;
-    private hasMore: boolean = true;
-    private offset: string = '';
+/** 同一用户的原始视频列表及与之对应的分页位置。 */
+export interface DynamicVideoState {
+    videos: BiliDynamicVideo[];
+    offset: string;
+    hasMore: boolean;
+}
 
-    private constructor() {}
-
-    public static getInstance(): DynamicVideoService {
-        if (!DynamicVideoService.instance) {
-            DynamicVideoService.instance = new DynamicVideoService();
-        }
-        return DynamicVideoService.instance;
-    }
-
+export const DynamicVideoService = {
     /**
-     * 获取空间动态视频
+     * 获取一批动态视频；满 18 条、达到 10 页或没有更多动态时停止。
+     * 完整返回后才由调用方提交列表与游标，失败不会跳过已请求的页面。
      */
-    public async fetchDynamicVideos(mid: number, isRefresh: boolean = false): Promise<BiliDynamicVideo[]> {
-        if (isRefresh) {
-            this.offset = '';
-            this.hasMore = true;
+    async fetchBatch(mid: number, previous: DynamicVideoState | null): Promise<DynamicVideoState> {
+        const videos: BiliDynamicVideo[] = [];
+        let offset = previous?.offset ?? '';
+        let hasMore = previous?.hasMore ?? true;
+
+        for (let page = 0; page < 10 && videos.length < 18 && hasMore; page++) {
+            const response = await ApiService.fetchSpaceDynamics(mid, offset);
+            if (!response || response.code !== 0 || !response.data) {
+                throw new Error(response?.message || '获取空间动态失败');
+            }
+            videos.push(...this.mapDynamicsToVideos(response.data.items || []));
+            hasMore = !!response.data.has_more;
+            offset = response.data.offset;
         }
-
-        if (!this.hasMore) return [];
-
-        const data = await ApiService.fetchSpaceDynamics(mid, this.offset);
-        if (!data || data.code !== 0 || !data.data) {
-            this.hasMore = false;
-            return [];
-        }
-
-        this.hasMore = data.data.has_more;
-        this.offset = data.data.offset;
-
-        const dynamicList = data.data.items || [];
-        return this.mapDynamicsToVideos(dynamicList);
-    }
+        return { videos: [...(previous?.videos ?? []), ...videos], offset, hasMore };
+    },
 
     /**
      * 缓存管理：保存当前状态到 session
      */
-    public saveStateToSession(mid: number, videos: BiliDynamicVideo[]) {
+    saveStateToSession(mid: number, state: DynamicVideoState) {
         const key = `bili_enhanced_dynamic_cache_${mid}`;
-        const state = {
-            videos,
-            offset: this.offset,
-            hasMore: this.hasMore,
-            timestamp: Date.now()
-        };
-        sessionStorage.setItem(key, JSON.stringify(state));
-    }
+        sessionStorage.setItem(key, JSON.stringify({ ...state, timestamp: Date.now() }));
+    },
 
     /**
      * 缓存管理：从 session 恢复状态
      */
-    public loadStateFromSession(mid: number): { videos: BiliDynamicVideo[] } | null {
+    loadStateFromSession(mid: number): DynamicVideoState | null {
         const key = `bili_enhanced_dynamic_cache_${mid}`;
         const raw = sessionStorage.getItem(key);
         if (!raw) return null;
@@ -82,18 +68,17 @@ export class DynamicVideoService {
                 sessionStorage.removeItem(key);
                 return null;
             }
-            this.offset = state.offset;
-            this.hasMore = state.hasMore;
-            return { videos: state.videos };
+            return { videos: state.videos, offset: state.offset, hasMore: state.hasMore };
         } catch (e) {
+            console.warn('[DynamicVideoService] 无法读取动态视频缓存', e);
             return null;
         }
-    }
+    },
 
     /**
      * 将原始动态列表映射为视频格式
      */
-    private mapDynamicsToVideos(items: any[]): BiliDynamicVideo[] {
+    mapDynamicsToVideos(items: any[]): BiliDynamicVideo[] {
         const videos: BiliDynamicVideo[] = [];
 
         for (const item of items) {
@@ -136,8 +121,4 @@ export class DynamicVideoService {
 
         return videos;
     }
-
-    public getStatus() {
-        return { hasMore: this.hasMore, offset: this.offset };
-    }
-}
+};

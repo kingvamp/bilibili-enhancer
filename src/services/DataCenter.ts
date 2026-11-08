@@ -8,8 +8,6 @@ import { ApiService, VideoRelation, VideoInfo } from './api';
  */
 
 class DataCenter {
-    private static instance: DataCenter;
-    
     // 收藏接口只确认收藏状态；未查询到的点赞状态保持未知，避免覆盖已有数据。
     private relationCache = new Map<string, Partial<VideoRelation>>();
     private infoCache = new Map<string, VideoInfo>();
@@ -17,15 +15,6 @@ class DataCenter {
     
     private inFlightRelation = new Map<string, Promise<Partial<VideoRelation> | null>>();
     private inFlightInfo = new Map<string, Promise<VideoInfo | null>>();
-
-    private constructor() {}
-
-    public static getInstance(): DataCenter {
-        if (!DataCenter.instance) {
-            DataCenter.instance = new DataCenter();
-        }
-        return DataCenter.instance;
-    }
 
     /**
      * 获取视频互动状态 (带缓存与去重)
@@ -63,7 +52,8 @@ class DataCenter {
             if (res) this.infoCache.set(bvid, res);
             this.inFlightInfo.delete(bvid);
             return res;
-        }).catch(() => {
+        }).catch(error => {
+            console.warn('[DataCenter] 获取视频详细信息失败:', bvid, error);
             this.inFlightInfo.delete(bvid);
             return null;
         });
@@ -88,4 +78,4 @@ class DataCenter {
     }
 }
 
-export const VideoDataCenter = DataCenter.getInstance();
+export const VideoDataCenter = new DataCenter();

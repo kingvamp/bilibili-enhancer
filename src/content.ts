@@ -15,6 +15,7 @@ import { ResolutionFilterModule } from './modules/resolutionFilter';
 import { SpaceDynamicModule } from './modules/SpaceDynamicModule';
 import { SpaceVideoStatsModule } from './modules/SpaceVideoStats';
 import { FilterEngine } from './services/FilterEngine';
+import { ToolbarManager } from './services/toolbarManager';
 
 // === 第一部分：封面预览 (全局功能) ===
 // 它不依赖播放器 UI，直接启动。
@@ -30,7 +31,7 @@ InteractionFilterModule.init();
 ResolutionFilterModule.init();
 SpaceDynamicModule.init();
 SpaceVideoStatsModule.init();
-import { ToolbarManager } from './services/toolbarManager';
+MillisecondsModule.init();
 
 // === 视频页专用功能 ===
 setTimeout(() => {
@@ -51,7 +52,6 @@ const Core = (() => {
             // 只有找到控制栏，才初始化这些模块
             RotationModule.init(controls);
             ScreenshotModule.init(controls);
-            MillisecondsModule.init();
 
             // 修复跨域
             const video = document.querySelector('video');

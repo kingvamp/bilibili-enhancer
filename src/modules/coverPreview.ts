@@ -2,7 +2,7 @@
 import { Module } from '../types';
 import { COVER_SIZES, STORAGE_KEYS, DOM_IDS } from '../constants'; // 引入公共常量
 import { SELECTORS } from '../constants/selectors';
-import { extractBvidFromUrl } from '../utils/dom';
+import { extractBvid } from '../utils/dom';
 
 const GAP = 15;
 
@@ -115,7 +115,7 @@ function handleMouseOver(e: MouseEvent) {
         if (linkItem) {
             // 简单判断：没有包含图片的链接，且宽度不太宽（避免误判大横幅）
             if (!linkItem.querySelector('img') && linkItem.getBoundingClientRect().width < 500) {
-                 bvid = extractBvidFromUrl(linkItem.href);
+                 bvid = extractBvid(linkItem.href);
                  targetElement = linkItem;
             }
         }

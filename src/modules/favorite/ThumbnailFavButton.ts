@@ -1,7 +1,7 @@
 import { FavoriteService } from '../../services/favorite';
 import { bvToAv } from '../../bilibili';
 import { SELECTORS } from '../../constants/selectors';
-import { isFavoritePage, findCoverInElement, extractBvidFromUrl } from '../../utils/dom';
+import { isFavoritePage, findCoverInElement, extractBvid } from '../../utils/dom';
 
 export class ThumbnailFavButton {
     private service = FavoriteService.getInstance();
@@ -26,7 +26,7 @@ export class ThumbnailFavButton {
             const cover = findCoverInElement(anchor);
             if (!cover) return;
 
-            const bvid = extractBvidFromUrl(anchor.href);
+            const bvid = extractBvid(anchor.href);
             if (!bvid) return;
 
             anchor.dataset.gmFavProcessed = "true";

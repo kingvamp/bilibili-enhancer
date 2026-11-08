@@ -5,17 +5,9 @@ import { FavoriteService } from '../services/favorite';
 import { ThumbnailRenderer } from './thumbnail/ThumbnailRenderer';
 import { PageScanner } from './thumbnail/PageScanner';
 import { TitleBadgeManager } from './thumbnail/TitleBadge';
-import { InfoDecorator, StatusDecorator, DownloadedDecorator } from './thumbnail/plugins';
+import { ThumbnailSettings } from './thumbnail/types';
 import { showToast } from '../utils/toast';
 import { debounce } from '../utils/common';
-
-interface ThumbnailSettings {
-    enableStatus: boolean;
-    enableRes: boolean;
-    enablePCount: boolean;
-    enableDownloaded: boolean;
-    styleMode: string;
-}
 
 let isRunning = false;
 let lastUrl = location.href;
@@ -43,11 +35,8 @@ function start() {
 
     updateStyles();
 
-    // 1. 初始化核心渲染器
+    // 1. 初始化固定顺序的角标渲染器
     renderer = new ThumbnailRenderer(settings);
-    renderer.addDecorator(new DownloadedDecorator()); // 下载权重最高，放第一个可能影响性能？不对，我们的业务逻辑是：如果是已下载，移除其他标，所以顺序其实不敏感，但逻辑上下载最先判断。
-    renderer.addDecorator(new StatusDecorator());
-    renderer.addDecorator(new InfoDecorator());
 
     // 2. 初始化扫描器
     scanner = new PageScanner((el: HTMLElement, bvid: string) => {

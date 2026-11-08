@@ -1,3 +1,4 @@
+// 管理播放页增强按钮的注册、排序与挂载，供封面、下载和收藏模块复用。
 import { SELECTORS } from '../constants/selectors';
 
 export interface ToolbarItem {
@@ -9,7 +10,6 @@ export interface ToolbarItem {
 export class ToolbarManager {
     private static instance: ToolbarManager;
     private items: ToolbarItem[] = [];
-    private groupContainer: HTMLElement | null = null;
 
     private constructor() { }
 
@@ -29,42 +29,27 @@ export class ToolbarManager {
         this.items.sort((a, b) => a.order - b.order);
     }
 
-    private isUpdating = false;
-
+    /** 根据当前播放页 DOM 挂载工具栏并渲染按钮。 */
     public refresh() {
-        if (this.isUpdating) return;
+        const toolbar = document.querySelector<HTMLElement>(SELECTORS.PLAY_PAGE.TOOLBAR_LEFT.join(', '));
+        if (!toolbar) return;
 
-        const toolbar = document.querySelector(SELECTORS.PLAY_PAGE.TOOLBAR_LEFT.join(', '));
-        if (!toolbar || !(toolbar instanceof HTMLElement)) {
-            // 如果没找到工具栏，说明可能已经离开视频页，清空容器引用
-            this.groupContainer = null;
-            return;
+        let group = document.getElementById('gm-enhancer-toolbar-group');
+        if (!group) {
+            group = document.createElement('div');
+            group.id = 'gm-enhancer-toolbar-group';
+            group.className = 'gm-toolbar-group';
         }
 
-        this.isUpdating = true;
-        try {
-            let group = document.getElementById('gm-enhancer-toolbar-group');
-            if (!group) {
-                group = document.createElement('div');
-                group.id = 'gm-enhancer-toolbar-group';
-                group.className = 'gm-toolbar-group';
-            }
-
-            // 只有当 group 不在当前 toolbar 下时才执行插入
-            if (group.parentElement !== toolbar) {
-                toolbar.appendChild(group);
-            }
-
-            this.groupContainer = group;
-            this.renderItems();
-        } finally {
-            this.isUpdating = false;
+        // 只有当 group 不在当前 toolbar 下时才执行插入。
+        if (group.parentElement !== toolbar) {
+            toolbar.appendChild(group);
         }
+        this.renderItems(group);
     }
 
-    private renderItems() {
-        if (!this.groupContainer) return;
-
+    /** 使用本次找到的容器渲染按钮，不保留可失效的 DOM 引用。 */
+    private renderItems(group: HTMLElement) {
         this.items.forEach((item, index) => {
             let itemContainer = document.getElementById(item.id);
             if (!itemContainer) {
@@ -74,8 +59,8 @@ export class ToolbarManager {
             }
 
             // 只有当位置不对时才执行 appendChild (减少 DOM 变动通知)
-            if (this.groupContainer!.children[index] !== itemContainer) {
-                this.groupContainer!.insertBefore(itemContainer, this.groupContainer!.children[index] || null);
+            if (group.children[index] !== itemContainer) {
+                group.insertBefore(itemContainer, group.children[index] || null);
             }
 
             item.render(itemContainer);
@@ -86,7 +71,7 @@ export class ToolbarManager {
      * 启动监听 (SPA 兼容)
      */
     public startObserver() {
-        let timer: any = null;
+        let timer: ReturnType<typeof setTimeout> | undefined;
 
         // 1. 尝试寻找更窄的观察范围
         const targetNode = document.querySelector(SELECTORS.PLAY_PAGE.INFO_CONTAINER.join(', ')) || document.body;

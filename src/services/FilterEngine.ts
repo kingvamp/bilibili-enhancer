@@ -116,27 +116,6 @@ export class FilterEngine {
         this.scan();
     }
 
-    /**
-     * 停止及清理
-     */
-    public stop() {
-        this.scanStarted = false;
-        if (this.scanTimeout) clearTimeout(this.scanTimeout);
-
-        // 仅当没有其他 mutation 监听器时，才断开 Observer
-        if (this.mutationListeners.length === 0 && this.observer) {
-            this.observer.disconnect();
-            this.observer = null;
-        }
-        
-        // 恢复所有状态
-        this.states.forEach((state, card) => {
-            state.filters.clear();
-            this.recompute(card);
-        });
-        this.states.clear();
-    }
-
     private debouncedScan() {
         if (this.scanTimeout) clearTimeout(this.scanTimeout);
         this.scanTimeout = window.setTimeout(() => this.scan(), 200);

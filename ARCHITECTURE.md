@@ -1,47 +1,70 @@
 # Bilibili-Enhancer 项目架构
 
-本项目旨在通过 Bilibili 官方 API 和 DOM 增强，提升用户的浏览体验。
+通过 Bilibili API 和页面 DOM 增强提供筛选、角标、播放器工具及空间动态投稿。
 
 ## 核心服务
 
-### 1. FilterEngine (`src/services/FilterEngine.ts`)
-- **职责**：全站视频过滤中心。
-- **机制**：由单一 `MutationObserver` 驱动，识别视频卡片并分发给各功能模块。
-- **视觉控制**：集中管理卡片的视觉状态（隐藏、遮罩、透明），处理多重过滤规则的冲突优先级。
+### FilterEngine（src/services/FilterEngine.ts）
+- 统一观察 DOM，向模块分发卡片扫描和页面变化通知。
+- 按隐藏、遮罩、透明、关闭的优先级合并各筛选器效果，避免模块相互覆盖。
+- 随内容脚本存活；模块设置变更使用 `reprocess()`，不重建扫描订阅。
 
-### 2. VideoDataCenter- `src/services/DataCenter.ts`: 统一数据缓存中心。
-- `src/services/DynamicVideoService.ts`: 动态视频抓取与数据脱敏映射。
-- `src/modules/SpaceDynamicModule.ts`: 个人空间增强模块，处理侧边栏注入与动态列表渲染。
-- **职责**：全站视频数据中心。
-- **功能**：
-    - **全局缓存**：为点赞、收藏、分辨率等数据提供单例级别的静态缓存。
-    - **并发管理**：实现 In-flight 请求去重，确保同一视频在多处展现时只发起一次网络请求。
-- **地位**：作为 `ApiService` 的上层封装，是过滤器和 UI 增强功能的唯一数据入口。
+### VideoDataCenter（src/services/DataCenter.ts）
+- 模块直接导出唯一实例，集中缓存视频信息和互动状态，合并同 BV 的在途请求。
+- 快捷收藏只更新已确认的收藏字段；未知点赞状态不按未点赞处理。
+- 发布已确认互动状态供当前页统计同步，防止较早的查询覆盖本地收藏结果。
 
-### 3. ApiService (`src/services/api.ts`)
-- **职责**：底层通信层。
-- **功能**：封装 `chrome.runtime.sendMessage` 与后台脚本（background.ts）进行跨域请求。
+### ApiService / background（src/services/api.ts、src/background.ts）
+- ApiService 负责内容脚本到后台的消息调用和视频信息转换。
+- background 负责 Bilibili 接口、本地下载器历史及封面图片代理。
+- 收藏和充电查询保留其现有服务中的直接请求；不改变接口及认证方式。
 
-## 模块说明
+### ToolbarManager（src/services/toolbarManager.ts）
+- 管理播放页按钮注册、排序及 DOM 挂载。
+- 每次刷新将当前容器直接交给渲染函数，不保存额外的容器状态或同步重入锁。
 
-- **InteractionFilterModule**: 利用 `VideoDataCenter` 获取状态，通过 `FilterEngine` 执行隐藏。
-- **DurationFilterModule**: 利用本地 DOM 数据，通过 `FilterEngine` 执行隐藏。
-- **ResolutionFilterModule**: 利用 `VideoDataCenter` 获取分辨率数据，通过 `FilterEngine` 执行隐藏。
-- **ChargingBlockerModule**: 拦截充电专属内容，支持显示角标或视觉遮罩。
-- **ThumbnailEnhancerModule**: 在封面图上叠加分辨率、分 P 等元数据角标。
+## 功能模块
 
-- **FloatingFilterMenu / floatingFilterMenuDrag**：菜单负责筛选控件与状态绑定，拖动模块统一处理按钮和展开面板的拖动、控件区域排除、可见边界限制及位置保存。坐标与展开方向一同保存，方向变化时补偿位置，避免松手和刷新后跳位。
+### 缩略图增强
+- `thumbnailEnhancer` 连接设置、扫描器和状态订阅。
+- `thumbnail/PageScanner` 发现目标并监听视口；DOM 标记用于识别保留外层节点的页面重绘。
+- `thumbnail/ThumbnailRenderer` 固定调用下载、互动、视频信息三种角标，下载即时显示，网络任务保留三个并发。
+- `thumbnail/badges` 负责具体角标与标题样式；信息缓存统一使用 VideoDataCenter，不再维护渲染器缓存、动态插件注册和通用参数链。
+- 网络响应写入前检查目标身份及当前展示条件，避免将旧结果写入已更换的节点。
 
-- **SpaceVideoStatsModule**：在投稿视频页排序按钮组之后挂载统计栏，不依赖可选的“更多筛选”按钮；从当前视频列表提取 BV 号并去重，包含插件隐藏的卡片。复用 FilterEngine 的 DOM/扫描通知，列表替换时清理旧队列，以条目身份隔离过期异步响应；统计查询限制为三个视频并发，不抓取其他分页。
-- **统计状态同步**：VideoDataCenter 发布已确认互动状态；DownloadHistoryService 发布本地下载历史的同步、清空及初始化完成事件；ChargingService 合并同 BV 的在途查询，统计仅认可其已确认集合，避免把失败当作非充电。查询未知项显式显示为未完成，不按零统计。
+### 筛选与充电视频
+- DurationFilter 使用卡片时长；InteractionFilter 和 ResolutionFilter 使用统一视频数据中心；最终视觉效果均交给 FilterEngine。
+- ChargingService 负责充电查询、已确认集合、请求合并和风控冷却。
+- ChargingScanner 接收 FilterEngine 提供的 BV 号，在视口内限流查询；观察器和风控通知只初始化一次，模式切换沿用现有队列。
+- ChargingUI 复用 StyleManager 注入样式，处理充电角标及提示；查询失败保持未知，不标记为已确认非充电。
+
+### 空间动态投稿
+- `DynamicVideoService.fetchBatch` 接收上一批状态，最多获取 10 页或至少 18 个动态视频后返回完整的新状态；接口失败向界面报告。
+- `SpaceDynamicModule` 持有当前用户的原始视频数组和分页位置，共享当前批次 Promise 防止重复推进分页。
+- 渲染与会话缓存直接使用原始数据，保留日期、时长和作者；不从 DOM 反向读取数据。旧请求可保存自身用户缓存，但不更新其他用户或已脱离页面的列表。
+- 同页切换复用当前状态，跨页面从 30 分钟有效的 sessionStorage 缓存恢复。
+
+### 当前页视频统计
+- SpaceVideoStats 在投稿视频页排序按钮组后挂载，不依赖可选的“更多筛选”按钮。
+- 从当前列表提取 BV 并去重，包含插件隐藏项，不抓取其他分页；列表替换时清理队列，以条目身份隔离过期异步响应。
+- 统计查询限制为三个视频并发；复用 VideoDataCenter、DownloadHistoryService 和 ChargingService 的已确认数据。
+- 保留查询中、部分已确认和无法获取的区别，不把未知结果统计为零。
+
+### 设置与播放器生命周期
+- FloatingFilterMenu 管理控件与设置，floatingFilterMenuDrag 处理拖动、边界及位置/展开方向保存，保留方向变化时的位置补偿。
+- HighlightFollowed 的页面变化订阅只注册一次，开关负责高亮状态和样式。
+- Milliseconds 的设置订阅只初始化一次，播放器 DOM 更换时重新挂载元素，移除元素或关闭功能后停止刷新循环。
+- 旋转、截图、封面预览/下载和快捷收藏沿用各自功能模块。
 
 ## 数据流向
 
 ```mermaid
 graph TD
     DOM((Bilibili DOM)) --> FE[FilterEngine]
-    FE --> modules[Filter/UI Modules]
-    modules --> DC[VideoDataCenter]
+    FE --> Modules[筛选与界面模块]
+    Modules --> DC[VideoDataCenter]
     DC --> API[ApiService]
-    API --> BG[Background Service]
+    API --> BG[Background]
+    Dynamic[SpaceDynamicModule 原始数据与分页状态] --> DS[DynamicVideoService]
+    DS --> API
 ```

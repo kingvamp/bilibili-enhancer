@@ -156,10 +156,3 @@ export function isFavoritePage(): boolean {
            location.href.includes('favlist') ||
            !!document.querySelector(markers);
 }
-
-/**
- * 通用的从 URL 提取 BV 号的工具 (extractBvid 的同义词，保持命名习惯一致)
- */
-export function extractBvidFromUrl(url: string | null): string | null {
-    return extractBvid(url);
-}

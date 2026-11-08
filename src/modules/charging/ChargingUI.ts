@@ -1,9 +1,11 @@
 import { FilterEngine, FilterMode } from '../../services/FilterEngine';
+import { SELECTORS } from '../../constants/selectors';
 import { findCoverInElement } from '../../utils/dom';
+import { StyleManager } from '../../utils/style';
 
 /**
- * ChargingUI (Refactored to use FilterEngine)
- * Handles CSS injection and badge decoration. Hiding logic is delegated to FilterEngine.
+ * 充电视频视觉层：复用 StyleManager 注入样式，过滤效果交给 FilterEngine。
+ * 仅负责风控提示和充电角标，不维护独立的扫描生命周期。
  */
 
 const BADGE_STYLE = `
@@ -27,16 +29,12 @@ const BADGE_STYLE = `
 `;
 
 export class ChargingUI {
-  private styleEl: HTMLStyleElement | null = null;
-
+  /** 注入充电角标及风控提示样式。 */
   public injectStyle() {
-    if (document.getElementById('gemini-charging-style')) return;
-    this.styleEl = document.createElement('style');
-    this.styleEl.id = 'gemini-charging-style';
-    this.styleEl.textContent = BADGE_STYLE;
-    document.head.appendChild(this.styleEl);
+    StyleManager.inject('gemini-charging-style', BADGE_STYLE);
   }
 
+  /** 展示风控暂停提示。 */
   public showToast(message: string) {
     const toast = document.createElement('div');
     toast.className = 'gemini-toast';
@@ -50,23 +48,15 @@ export class ChargingUI {
     }, 5000);
   }
 
-  public removeStyle() {
-    if (this.styleEl) {
-      this.styleEl.remove();
-      this.styleEl = null;
-    }
-  }
-
   /**
-   * Applies visual filtering via FilterEngine.
+   * 通过共享过滤器应用充电视频的视觉模式。
    */
-  public applyVisuals(card: HTMLElement, mode: string): void {
-    const filterMode = mode as FilterMode;
-    FilterEngine.getInstance().apply(card, 'charging', filterMode);
+  public applyVisuals(card: HTMLElement, mode: FilterMode): void {
+    FilterEngine.getInstance().apply(card, 'charging', mode);
   }
 
   /**
-   * Adds a "Charging" badge to the cover.
+   * 在封面添加充电专属角标。
    */
   public applyBadge(card: HTMLElement): void {
     const cover = findCoverInElement(card) || card;
@@ -84,14 +74,14 @@ export class ChargingUI {
     }
   }
 
+  /** 清除已确认非充电视频的过滤效果。 */
   public markSafe(card: HTMLElement): void {
     FilterEngine.getInstance().apply(card, 'charging', 'off');
   }
 
+  /** 模式切换时清除共享扫描范围内的旧效果，再由扫描器重新应用。 */
   public clearVisuals(): void {
-    // FilterEngine will handle resetting its own state if needed,
-    // but here we ensure the charging filter is turned off for all cards.
-    document.querySelectorAll<HTMLElement>('[data-target-bvid], .bili-video-card').forEach(el => {
+    document.querySelectorAll<HTMLElement>(SELECTORS.VIDEO_CARD.ENTITY.join(', ')).forEach(el => {
         FilterEngine.getInstance().apply(el, 'charging', 'off');
         const badge = el.querySelector('.gemini-charging-badge');
         if (badge) badge.remove();

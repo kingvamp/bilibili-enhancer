@@ -1,18 +1,38 @@
+// 空间动态投稿的模式切换与列表展示；原始视频和分页位置由 DynamicVideoService 获取。
 import { SELECTORS } from '../constants/selectors';
-import { DynamicVideoService, BiliDynamicVideo } from '../services/DynamicVideoService';
+import { DynamicVideoService, BiliDynamicVideo, DynamicVideoState } from '../services/DynamicVideoService';
 import { extractUid } from '../utils/dom';
 import { FilterEngine } from '../services/FilterEngine';
+
+interface DynamicViewState {
+    mid: number;
+    data: DynamicVideoState | null;
+    pending: Promise<DynamicVideoState> | null;
+}
+
+let isDynamicMode = false;
+let viewState: DynamicViewState | null = null;
+
+/** 共享当前批次，避免重复点击或列表重建时重复推进分页。 */
+function loadVideos(state: DynamicViewState): Promise<DynamicVideoState> {
+    if (!state.pending) {
+        const service = DynamicVideoService;
+        state.pending = service.fetchBatch(state.mid, state.data).then(data => {
+            service.saveStateToSession(state.mid, data);
+            state.data = data;
+            return data;
+        }).finally(() => {
+            state.pending = null;
+        });
+    }
+    return state.pending;
+}
 
 /**
  * 空间动态视频模块
  * 负责在个人空间投稿页注入“动态投稿”分类，并渲染内容。
  */
 export const SpaceDynamicModule = {
-    private: {
-        isDynamicMode: false,
-        containerMutationObserver: null as MutationObserver | null,
-    },
-
     init() {
         if (!location.href.includes('space.bilibili.com')) return;
         this.startObserver();
@@ -108,7 +128,7 @@ export const SpaceDynamicModule = {
         // 尝试从缓存中预填数量统计，让用户进页面就能看到
         const mid = extractUid(location.href);
         if (mid) {
-            const cached = DynamicVideoService.getInstance().loadStateFromSession(mid);
+            const cached = DynamicVideoService.loadStateFromSession(mid);
             if (cached && cached.videos.length > 0) {
                 this.updateTabCount(dynamicItem, cached.videos.length);
             }
@@ -121,8 +141,8 @@ export const SpaceDynamicModule = {
             
             if (item && !item.classList.contains('bili-enhanced-dynamic-tag')) {
                 // 如果点击的是原生项，且当前处于动态模式
-                if (this.private.isDynamicMode) {
-                    this.private.isDynamicMode = false;
+                if (isDynamicMode) {
+                    isDynamicMode = false;
                     
                     // 移除我们的激活状态
                     dynamicItem.classList.remove('active', SELECTORS.SPACE.ACTIVE_CLASS);
@@ -143,7 +163,7 @@ export const SpaceDynamicModule = {
     /**
      * 切换到动态视频模式
      */
-    async switchToDynamicMode(activeItem: HTMLElement) {
+    switchToDynamicMode(activeItem: HTMLElement) {
         // 如果当前不是在投稿页的视频子项中，先跳转过去
         const isVideoPage = location.href.includes('/upload/video') || (location.href.endsWith('/video') && !location.href.includes('/upload'));
         if (!isVideoPage) {
@@ -155,7 +175,7 @@ export const SpaceDynamicModule = {
             }
         }
 
-        this.private.isDynamicMode = true;
+        isDynamicMode = true;
         const sidebar = this.findSidebar();
         if (sidebar) {
             sidebar.querySelectorAll('.item, .side-nav-item, .contribution-side-item, .side-nav__item').forEach(item => {
@@ -168,6 +188,10 @@ export const SpaceDynamicModule = {
         let nativeContainer = this.findVideoContainer();
         if (!nativeContainer) {
             const containerTimer = setInterval(() => {
+                if (!isDynamicMode || !activeItem.isConnected) {
+                    clearInterval(containerTimer);
+                    return;
+                }
                 nativeContainer = this.findVideoContainer();
                 if (nativeContainer) {
                     clearInterval(containerTimer);
@@ -212,49 +236,41 @@ export const SpaceDynamicModule = {
             return;
         }
 
-        const service = DynamicVideoService.getInstance();
+        const service = DynamicVideoService;
 
-        // 优先从 sessionStorage 恢复缓存（解决跨子页面跳转后内容消失的问题）
-        const cached = service.loadStateFromSession(mid);
-        if (cached && cached.videos.length > 0) {
-            this.updateTabCount(activeItem, cached.videos.length);
-            this.renderVideos(dynamicContainer, cached.videos);
-            this.renderLoadMore(dynamicContainer, mid);
-            return;
+        // 同页切换保留原始数据；跨子页面加载时从 sessionStorage 恢复。
+        if (!viewState || viewState.mid !== mid) {
+            viewState = { mid, data: service.loadStateFromSession(mid), pending: null };
         }
-
-        // 如果容器里已经有内存中的内容了（当前页面内切换），直接显示
-        if (dynamicContainer.querySelector('.upload-video-card')) {
-            const totalCount = dynamicContainer.querySelectorAll('.upload-video-card').length;
-            this.updateTabCount(activeItem, totalCount);
-            return;
+        const state = viewState;
+        if (state.data) {
+            this.updateTabCount(activeItem, state.data.videos.length);
+            this.renderVideos(dynamicContainer, state.data.videos);
+            if (!state.pending) {
+                this.renderLoadMore(dynamicContainer, state);
+                return;
+            }
+        } else {
+            dynamicContainer.innerHTML = '<div class="loading-state" style="text-align: center; padding: 20px;">正在加载动态视频...</div>';
         }
-
-        dynamicContainer.innerHTML = '<div class="loading-state" style="text-align: center; padding: 20px;">正在加载动态视频...</div>';
 
         try {
-            // 初始循环抓取，直到凑够至少 18 个视频（或抓完 10 页）
-            let allVideos: BiliDynamicVideo[] = [];
-            let pagesFetched = 0;
-            const MAX_INITIAL_PAGES = 10;
-
-            while (allVideos.length < 18 && pagesFetched < MAX_INITIAL_PAGES) {
-                const videos = await service.fetchDynamicVideos(mid, pagesFetched === 0);
-                allVideos = [...allVideos, ...videos];
-                pagesFetched++;
-                if (!service.getStatus().hasMore) break;
-            }
-            
-            // 保存到缓存
-            service.saveStateToSession(mid, allVideos);
-
-            // 更新标签上的数量显示
-            this.updateTabCount(activeItem, allVideos.length);
-
-            this.renderVideos(dynamicContainer, allVideos);
-            this.renderLoadMore(dynamicContainer, mid);
+            const data = await loadVideos(state);
+            // SPA 切换后，旧请求仍可保存缓存，但不能更新新页面的列表。
+            if (viewState !== state || !dynamicContainer.isConnected || extractUid(location.href) !== mid) return;
+            this.updateTabCount(activeItem, data.videos.length);
+            this.renderVideos(dynamicContainer, data.videos);
+            this.renderLoadMore(dynamicContainer, state);
         } catch (error) {
-            dynamicContainer.innerHTML = '<div style="text-align: center; color: red;">获取动态视频失败</div>';
+            console.error('[SpaceDynamicModule] 获取动态视频失败', error);
+            if (viewState === state && dynamicContainer.isConnected && extractUid(location.href) === mid) {
+                if (state.data) {
+                    this.renderVideos(dynamicContainer, state.data.videos);
+                    this.renderLoadMore(dynamicContainer, state);
+                } else {
+                    dynamicContainer.innerHTML = '<div style="text-align: center; color: red;">获取动态视频失败</div>';
+                }
+            }
         }
     },
 
@@ -294,13 +310,13 @@ export const SpaceDynamicModule = {
     /**
      * 渲染加载更多按钮
      */
-    renderLoadMore(container: HTMLElement, mid: number) {
+    renderLoadMore(container: HTMLElement, state: DynamicViewState) {
         // 先移除旧按钮
         const oldBtn = container.querySelector('.dynamic-load-more-btn');
         if (oldBtn) oldBtn.remove();
 
-        const service = DynamicVideoService.getInstance();
-        if (!service.getStatus().hasMore) return;
+        const previous = state.data;
+        if (!previous?.hasMore) return;
 
         const btnWrapper = document.createElement('div');
         btnWrapper.className = 'dynamic-load-more-btn';
@@ -314,49 +330,31 @@ export const SpaceDynamicModule = {
         btn.onmouseout = () => { btn.style.background = 'transparent'; btn.style.color = '#00aeec'; };
 
         btn.onclick = async () => {
-            if ((this as any)._isLoadingMore) return;
-            (this as any)._isLoadingMore = true;
+            if (state.pending || viewState !== state || !btn.isConnected) return;
+            btn.disabled = true;
             btn.innerText = '正在加载...';
             
             try {
-                let fetchedVideos: BiliDynamicVideo[] = [];
-                let pagesFetched = 0;
-                const MAX_LOAD_MORE_PAGES = 10;
-                const TARGET_COUNT = 18;
+                const data = await loadVideos(state);
+                // 切回动态模式会重建列表并等待同一请求，由新视图负责显示结果。
+                if (viewState !== state || !btn.isConnected || extractUid(location.href) !== state.mid) return;
 
-                while (fetchedVideos.length < TARGET_COUNT && pagesFetched < MAX_LOAD_MORE_PAGES) {
-                    const moreVideos = await service.fetchDynamicVideos(mid, false);
-                    if (moreVideos.length === 0 && !service.getStatus().hasMore) break;
-                    
-                    fetchedVideos = [...fetchedVideos, ...moreVideos];
-                    pagesFetched++;
-                    if (!service.getStatus().hasMore) break;
+                // 追加原始数据并保留日期、时长等字段，不再从渲染后的 DOM 反推缓存。
+                const added = data.videos.slice(previous.videos.length);
+                if (added.length > 0) {
+                    container.querySelector('.empty-state')?.remove();
+                    this.appendVideos(container, added);
                 }
-
-                    if (fetchedVideos.length > 0) {
-                        this.appendVideos(container, fetchedVideos);
-                        
-                        // 更新缓存
-                        const currentVideos = this.getVideosFromDOM(container);
-                        service.saveStateToSession(mid, currentVideos);
-
-                        // 更新数量
-                        const dynamicTag = document.querySelector('.bili-enhanced-dynamic-tag') as HTMLElement;
-                        if (dynamicTag) {
-                            this.updateTabCount(dynamicTag, currentVideos.length);
-                        }
-
-                        this.renderLoadMore(container, mid); // 重新把按钮放到底部
-                } else {
-                    btn.innerText = '没有更多动态视频了';
-                    btn.disabled = true;
-                    btn.style.opacity = '0.5';
-                    btn.style.cursor = 'default';
+                const dynamicTag = document.querySelector('.bili-enhanced-dynamic-tag') as HTMLElement;
+                if (dynamicTag) {
+                    this.updateTabCount(dynamicTag, data.videos.length);
                 }
+                this.renderLoadMore(container, state); // 重新把按钮放到底部
             } catch (error) {
+                console.error('[SpaceDynamicModule] 加载更多动态视频失败', error);
                 btn.innerText = '加载失败，点击重试';
             } finally {
-                (this as any)._isLoadingMore = false;
+                btn.disabled = false;
             }
         };
 
@@ -437,37 +435,5 @@ export const SpaceDynamicModule = {
             `;
             container.appendChild(cardWrapper);
         });
-    },
-
-    /**
-     * 从 DOM 中提取视频数据（用于更新缓存）
-     */
-    getVideosFromDOM(container: HTMLElement): BiliDynamicVideo[] {
-        const cards = container.querySelectorAll('.upload-video-card');
-        const videos: BiliDynamicVideo[] = [];
-        
-        cards.forEach(card => {
-            const link = card.querySelector('.bili-cover-card') as HTMLAnchorElement;
-            const bvid = link?.dataset.targetBvid || '';
-            const title = card.querySelector('.bili-video-card__title a')?.textContent || '';
-            const cover = card.querySelector('img')?.src.split('@')[0] || '';
-            const duration = card.querySelector('.bili-cover-card__stat span:last-child')?.textContent || '';
-            const playCount = card.querySelector('.bili-cover-card__stat:first-child span')?.textContent || '0';
-            const danmakuCount = card.querySelector('.bili-cover-card__stat:nth-child(2) span')?.textContent || '0';
-            const pubDateStr = card.querySelector('.bili-video-card__subtitle span')?.textContent || '';
-            
-            videos.push({
-                bvid,
-                title,
-                cover,
-                duration,
-                playCount,
-                danmakuCount,
-                pubDate: 0, // 日期在缓存中主要是显示，这里由于是反向提取，暂设为0，主要依靠 DOM 显示
-                author: ''
-            });
-        });
-        
-        return videos;
     }
 };

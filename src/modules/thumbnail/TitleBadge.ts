@@ -1,14 +1,16 @@
+// 为视频详情页主标题应用下载、收藏和点赞高亮，由 thumbnailEnhancer 触发刷新。
 import { DownloadHistoryService } from '../../services/downloadHistory';
-import { FavoriteService } from '../../services/favorite';
 import { VideoDataCenter } from '../../services/DataCenter';
 import { SELECTORS } from '../../constants/selectors';
+import { ThumbnailSettings } from './types';
 
 /**
  * 专门处理视频详情页标题样式高亮
  */
 export class TitleBadgeManager {
-    constructor(private settings: any) { }
+    constructor(private settings: ThumbnailSettings) { }
 
+    /** 定位当前视频主标题，按下载、收藏、点赞顺序更新高亮。 */
     public async check() {
         const isVideoPage = location.pathname.startsWith('/video/') || location.pathname.startsWith('/list/');
         if (!isVideoPage) return;
