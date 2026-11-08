@@ -1,6 +1,6 @@
 // 统一卡片身份、DOM 通知与多规则视觉效果，供筛选器和增强模块复用。
 import { SELECTORS } from '../constants/selectors';
-import { findVideoCardWrapper, extractBvid, findCoverInElement } from '../utils/dom';
+import { findVideoCardWrapper, extractBvid, findCoverInElement, isInsideExcludedArea } from '../utils/dom';
 
 /**
  * Filter Engine Service
@@ -142,9 +142,9 @@ export class FilterEngine {
         return state && state.identity.bvid === bvid ? state.identity : this.resetState(card, bvid).identity;
     }
 
-    /** 同时校验节点存活、当前 BV 与身份引用，拒绝旧一轮响应。 */
+    /** 同时校验节点存活、扫描区域、当前 BV 与身份引用，拒绝旧一轮响应。 */
     public isCurrent(card: HTMLElement, identity: CardIdentity): boolean {
-        return card.isConnected && this.getIdentity(card) === identity;
+        return card.isConnected && !isInsideExcludedArea(card) && this.getIdentity(card) === identity;
     }
 
     /** 身份变化时移除旧筛选效果，不把上一视频的结果带到复用节点。 */
@@ -162,6 +162,12 @@ export class FilterEngine {
     public apply(card: HTMLElement, filterId: string, mode: FilterMode) {
         this.getIdentity(card);
         const state = this.states.get(card)!;
+        // 设置重处理或异步回调可能直接写入，不能只依赖扫描入口排除顶栏。
+        if (isInsideExcludedArea(card)) {
+            this.clearStyle(state);
+            this.states.delete(card);
+            return;
+        }
         state.filters.set(filterId, mode);
         this.recompute(card);
     }
@@ -198,15 +204,18 @@ export class FilterEngine {
 
     private scan(onlyBvid?: string) {
         this.flushMutations();
-        // 清理已脱离 DOM 的引用及过滤效果，节点再次挂载时重新建立身份。
+        // 清理已脱离 DOM 或移入排除区域的状态，恢复旧过滤效果并失效在途结果。
         for (const [card, state] of this.states) {
-            if (!card.isConnected || (state.filters.size > 0 && !card.matches(SELECTORS.VIDEO_CARD.ENTITY.join(', ')))) {
+            if (!card.isConnected || isInsideExcludedArea(card) ||
+                (state.filters.size > 0 && !card.matches(SELECTORS.VIDEO_CARD.ENTITY.join(', ')))) {
                 this.clearStyle(state);
                 this.states.delete(card);
             }
         }
         const cards = document.querySelectorAll<HTMLElement>(SELECTORS.VIDEO_CARD.ENTITY.join(', '));
         cards.forEach(card => {
+            // 顶栏和弹层也使用 .item 等通用类，不能作为视频卡片分发给筛选器。
+            if (isInsideExcludedArea(card)) return;
             const identity = this.getIdentity(card);
             if (onlyBvid !== undefined && identity.bvid !== onlyBvid) return;
             this.scanListeners.forEach(callback => callback(card, identity.bvid));

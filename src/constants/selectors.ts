@@ -1,4 +1,10 @@
 export const SELECTORS = {
+    // 播放页 Vue 首次挂载前的服务端根节点；挂载时由站点移除标记。
+    PAGE_LIFECYCLE: {
+        ROOT: '#app',
+        SSR_ATTRIBUTE: 'data-server-rendered'
+    },
+
     // 视频卡片相关
     VIDEO_CARD: {
         // 独立的视频实体卡片容器 (一对一，用于扫描)
