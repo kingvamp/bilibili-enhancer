@@ -1,79 +1,79 @@
+// 管理播放页快捷收藏按钮；每次视频或按钮挂载变化建立独立目标身份。
 import { FavoriteService } from '../../services/favorite';
 import { ICONS } from '../../constants/icons';
-
-import { DOM_IDS } from '../../constants';
-import { bvToAv } from '../../bilibili';
-
+import { extractBvid } from '../../utils/dom';
 import { ToolbarManager } from '../../services/toolbarManager';
+
+interface FavoriteTarget {
+    bvid: string;
+    button: HTMLElement;
+}
 
 export class ToolbarFavButton {
     private service = FavoriteService.getInstance();
-    private lastBvid: string = '';
+    private target: FavoriteTarget | null = null;
 
-    constructor(private isEnabled: boolean) {
+    constructor() {
         ToolbarManager.getInstance().register({
             id: 'gm-one-click-fav-btn',
             order: 10,
-            render: (container) => this.renderInternal(container)
+            render: container => this.renderInternal(container)
         });
     }
 
-    private async renderInternal(btn: HTMLElement) {
-        if (!this.isEnabled) {
-            btn.style.display = 'none';
+    /** 只在当前视频或按钮实例变化时重新绑定和查询。 */
+    private renderInternal(btn: HTMLElement) {
+        const bvid = extractBvid(location.href);
+        btn.style.display = bvid ? 'inline-flex' : 'none';
+        if (!bvid) {
+            this.target = null;
             return;
         }
-        btn.style.display = 'inline-flex';
-        const bvidMatch = location.href.match(/(BV\w{10})/);
-        const currentBvid = bvidMatch ? bvidMatch[1] : null;
-        if (!currentBvid) return;
-
-        // SPA 路由切换处理 (或者容器被重新创建)
-        if (this.lastBvid !== currentBvid || !btn.innerHTML) {
-            this.resetButton(btn, currentBvid);
-            const isFav = await this.service.checkIsFavorited(currentBvid);
-            if (isFav) {
-                this.markAsSuccess(btn);
-            }
-        }
+        if (this.target?.bvid === bvid && this.target.button === btn && btn.innerHTML) return;
+        const target: FavoriteTarget = { bvid, button: btn };
+        this.target = target;
+        this.resetButton(btn);
+        this.service.checkIsFavorited(bvid).then(isFav => {
+            if (isFav && this.isCurrent(target)) this.markAsSuccess(btn);
+        }).catch(error => console.error('[ToolbarFavButton] 查询收藏状态失败:', error));
 
         btn.onclick = async () => {
-            if (btn.dataset.loading === "true") return;
-            
-            const clickBvidMatch = location.href.match(/(BV\w{10})/);
-            const clickBvid = clickBvidMatch ? clickBvidMatch[1] : null;
-            if (!clickBvid) return;
-
-            btn.dataset.loading = "true";
-            const span = btn.querySelector('span');
-            if (span) span.innerText = '稍等...';
-
+            if (!this.isCurrent(target) || btn.dataset.loading === 'true') return;
+            btn.dataset.loading = 'true';
+            const span = btn.querySelector('span')!;
+            span.innerText = '稍等...';
             try {
-                const aid = bvToAv(clickBvid);
-                if (!aid || aid === clickBvid) throw new Error('获取AID失败');
-                
-                await this.service.doFavorite(aid, clickBvid);
-                this.markAsSuccess(btn);
-                this.lastBvid = clickBvid;
-            } catch (err) {
-                console.error('[ToolbarFavButton]', err);
-                if (span) span.innerText = '错误';
+                await this.service.doFavorite(bvid);
+                if (this.isCurrent(target)) this.markAsSuccess(btn);
+            } catch (error) {
+                console.error('[ToolbarFavButton] 收藏失败:', error);
+                if (!this.isCurrent(target)) return;
+                span.innerText = '错误';
+                btn.title = String(error);
                 setTimeout(() => {
-                    if (span) span.innerText = '一键收藏';
-                    btn.dataset.loading = "false";
+                    if (!this.isCurrent(target)) return;
+                    span.innerText = '一键收藏';
+                    btn.dataset.loading = 'false';
                 }, 2000);
             }
         };
     }
 
-    private resetButton(btn: HTMLElement, bvid: string) {
+    /** 旧视频的查询或收藏结果不能覆盖当前按钮。 */
+    private isCurrent(target: FavoriteTarget): boolean {
+        return this.target === target && target.button.isConnected && extractBvid(location.href) === target.bvid;
+    }
+
+    /** 恢复新视频的可点击收藏按钮。 */
+    private resetButton(btn: HTMLElement) {
         btn.innerHTML = ICONS.HEART + '<span>一键收藏</span>';
         btn.classList.remove('gm-fav-success', 'gm-item-active');
         btn.style.pointerEvents = 'auto';
-        btn.dataset.loading = "false";
-        this.lastBvid = bvid;
+        btn.dataset.loading = 'false';
+        btn.title = '';
     }
 
+    /** 展示已确认的收藏结果。 */
     private markAsSuccess(btn: HTMLElement) {
         btn.innerHTML = ICONS.CHECK + '<span>已收藏</span>';
         btn.classList.add('gm-fav-success', 'gm-item-active');

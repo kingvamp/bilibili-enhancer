@@ -1,7 +1,8 @@
 /**
- * ChargingService
- * Handles Bilibili API calls for video charging status and manages sessionStorage caching.
+ * 充电状态服务：维护会话内已确认集合，详情请求和风控交给 VideoDataCenter。
+ * 扫描器与统计栏继续通过此服务区分已确认充电、非充电和未知状态。
  */
+import { VideoDataCenter } from '../../services/DataCenter';
 
 const CACHE_KEY = 'Gemini_Bvid_Cache';
 
@@ -10,34 +11,18 @@ interface StorageCache {
   charging: string[];
 }
 
-interface BiliApiResponse {
-  code: number;
-  data?: {
-    is_upower_exclusive?: boolean;
-    is_upower_video?: boolean;
-    rights?: {
-      elec_pay?: number;
-      arc_pay?: number;
-    };
-    badge?: string;
-    [key: string]: any;
-  };
-}
-
 export class ChargingService {
   private static instance: ChargingService;
   private safeSet = new Set<string>();
-  private inFlight = new Map<string, Promise<boolean>>();
   private chargingSet = new Set<string>();
-  private isBlocked = false;
-  private cooldownTimer: number | null = null;
   private saveCacheTimer: number | null = null;
-  private onBlockListeners: (() => void)[] = [];
+  private listeners = new Set<(bvid: string) => void>();
 
   private constructor() {
     this.loadCache();
   }
 
+  /** 返回扫描器与统计栏共享的充电状态服务。 */
   public static getInstance(): ChargingService {
     if (!ChargingService.instance) {
       ChargingService.instance = new ChargingService();
@@ -45,30 +30,22 @@ export class ChargingService {
     return ChargingService.instance;
   }
 
+  /** 将统一详情入口的风控事件交给界面展示。 */
   public onBlock(callback: () => void) {
-    this.onBlockListeners.push(callback);
+    return VideoDataCenter.onInfoBlock(callback);
   }
 
-  private triggerBlock() {
-    if (this.isBlocked) return;
-    this.isBlocked = true;
-    console.warn('[ChargingService] Risk control triggered (412). Entering cooldown.');
-    
-    this.onBlockListeners.forEach(cb => cb());
-
-    // 10 分钟后自动解除封号重试
-    if (this.cooldownTimer) window.clearTimeout(this.cooldownTimer);
-    this.cooldownTimer = window.setTimeout(() => {
-      this.isBlocked = false;
-      this.cooldownTimer = null;
-      console.log('[ChargingService] Cooldown ended. Resuming API checks.');
-    }, 10 * 60 * 1000);
+  /** 冷却结束后由扫描器重新处理未确认的视频。 */
+  public onCooldownEnd(callback: () => void) {
+    return VideoDataCenter.onInfoCooldownEnd(callback);
   }
 
+  /** 查询统一详情接口的冷却状态。 */
   public isCoolingDown(): boolean {
-    return this.isBlocked;
+    return VideoDataCenter.isInfoCoolingDown();
   }
 
+  /** 读取已确认的会话缓存，读取失败保留空集合并记录原因。 */
   private loadCache(): void {
     try {
       const stored = sessionStorage.getItem(CACHE_KEY);
@@ -78,10 +55,11 @@ export class ChargingService {
         this.chargingSet = new Set(data.charging);
       }
     } catch (e) {
-      console.warn('[ChargingService] Failed to load cache', e);
+      console.warn('[ChargingService] 读取充电状态缓存失败', e);
     }
   }
 
+  /** 保存已确认集合，不把失败查询写成非充电。 */
   private saveCache(): void {
     try {
       const data: StorageCache = {
@@ -90,11 +68,11 @@ export class ChargingService {
       };
       sessionStorage.setItem(CACHE_KEY, JSON.stringify(data));
     } catch (e) {
-      console.warn('[ChargingService] Failed to save cache', e);
+      console.warn('[ChargingService] 保存充电状态缓存失败', e);
     }
   }
 
-  // 防抖写入：避免每检测一个视频就全量序列化写入 sessionStorage
+  /** 防抖写入，避免每个视频完成时都全量序列化会话缓存。 */
   private scheduleSaveCache(): void {
     if (this.saveCacheTimer) window.clearTimeout(this.saveCacheTimer);
     this.saveCacheTimer = window.setTimeout(() => {
@@ -103,77 +81,39 @@ export class ChargingService {
     }, 1000);
   }
 
+  /** 是否已确认该视频为充电视频。 */
   public isKnownCharging(bvid: string): boolean {
     return this.chargingSet.has(bvid);
   }
 
+  /** 是否已确认该视频为非充电视频。 */
   public isKnownSafe(bvid: string): boolean {
     return this.safeSet.has(bvid);
   }
 
+  /** 订阅首次确认的 BV，供统计栏读取最新集合，不另外发起查询。 */
+  public subscribe(callback: (bvid: string) => void) {
+    this.listeners.add(callback);
+    return () => this.listeners.delete(callback);
+  }
+
   /**
-   * Checks the charging status of a video from Bilibili API.
-   * @returns true if the video is "Charging Exclusive", false otherwise.
+   * 使用共享详情确认充电状态；失败返回 false，但不加入安全集合。
+   * 调用方须通过 isKnownSafe 区分非充电和查询未知。
    */
   public async checkChargingStatus(bvid: string): Promise<boolean> {
-    if (this.isBlocked) return false;
     if (this.chargingSet.has(bvid)) return true;
     if (this.safeSet.has(bvid)) return false;
 
-    const pending = this.inFlight.get(bvid);
-    if (pending) return pending;
-    const request = this.fetchChargingStatus(bvid).finally(() => this.inFlight.delete(bvid));
-    this.inFlight.set(bvid, request);
-    return request;
-  }
-
-  /** 执行充电状态查询；扫描器和统计栏共享同一 BV 号的在途请求。 */
-  private async fetchChargingStatus(bvid: string): Promise<boolean> {
-    try {
-      const res = await fetch(`https://api.bilibili.com/x/web-interface/view?bvid=${bvid}`);
-      
-      if (res.status === 412) {
-        this.triggerBlock();
-        return false;
-      }
-
-      const text = await res.text();
-      let json: BiliApiResponse;
-      try {
-        json = JSON.parse(text);
-      } catch (e) {
-        if (text.includes('<!DOCTYPE html>')) {
-          this.triggerBlock();
-        }
-        return false;
-      }
-
-      if (json?.code === 0 && json.data) {
-        const d = json.data;
-        const isCharging =
-          d.is_upower_exclusive === true ||
-          d.is_upower_video === true ||
-          d.rights?.elec_pay === 1 ||
-          d.rights?.arc_pay === 1 ||
-          d.badge === '充电专属';
-
-        // 直接检查已知路径的 is_pay 字段，避免将整个响应对象序列化为字符串
-        const hasHiddenPayFlag = (d.rights as any)?.is_pay === 1 || (d as any).is_pay === 1 || (d as any).is_pay === true;
-
-        if (isCharging || hasHiddenPayFlag) {
-          this.chargingSet.add(bvid);
-          this.scheduleSaveCache();
-          return true;
-        } else {
-          this.safeSet.add(bvid);
-          this.scheduleSaveCache();
-          return false;
-        }
-      }
-      return false;
-    } catch (e) {
-      console.warn(`[ChargingService] Failed to check status for ${bvid}`, e);
-      return false;
+    const info = await VideoDataCenter.getVideoInfo(bvid);
+    if (!info) return false;
+    const confirmed = info.isCharging ? this.chargingSet : this.safeSet;
+    // 同 BV 的多个调用可能共同等待详情，仅首次写入确认结果时发布一次。
+    if (!confirmed.has(bvid)) {
+      confirmed.add(bvid);
+      this.scheduleSaveCache();
+      this.listeners.forEach(callback => callback(bvid));
     }
+    return info.isCharging;
   }
 }

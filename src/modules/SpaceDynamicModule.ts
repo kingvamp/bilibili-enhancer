@@ -400,7 +400,7 @@ export const SpaceDynamicModule = {
                         <div class="bili-video-card">
                             <div class="bili-video-card__wrap">
                                 <div class="bili-video-card__cover">
-                                    <a class="bili-cover-card" href="//www.bilibili.com/video/${v.bvid}" target="_blank" data-target-bvid="${v.bvid}">
+                                    <a class="bili-cover-card" href="//www.bilibili.com/video/${v.bvid}" target="_blank">
                                         <div class="bili-cover-card__thumbnail">
                                             <img src="${v.cover}@672w_378h_1c.webp" class="b-img__inner" alt="${v.title}">
                                         </div>

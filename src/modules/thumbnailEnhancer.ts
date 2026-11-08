@@ -1,5 +1,9 @@
+// 连接缩略图设置、卡片扫描与状态订阅；下载同步不阻塞界面初始化。
 import { Module } from '../types';
 import { STORAGE_KEYS } from '../constants';
+import { SELECTORS } from '../constants/selectors';
+import { FilterEngine } from '../services/FilterEngine';
+import { VideoDataCenter } from '../services/DataCenter';
 import { DownloadHistoryService } from '../services/downloadHistory';
 import { FavoriteService } from '../services/favorite';
 import { ThumbnailRenderer } from './thumbnail/ThumbnailRenderer';
@@ -24,11 +28,13 @@ let renderer: ThumbnailRenderer;
 let scanner: PageScanner;
 let titleBadge: TitleBadgeManager;
 
+/** 应用角标样式设置。 */
 function updateStyles() {
     document.body.classList.remove('bili-thumb-style-text', 'bili-thumb-style-triangle');
     document.body.classList.add(`bili-thumb-style-${settings.styleMode}`);
 }
 
+/** 先建立订阅并启动扫描，再异步同步下载历史。 */
 function start() {
     if (isRunning) return;
     isRunning = true;
@@ -47,35 +53,41 @@ function start() {
     // 3. 初始化标题标
     titleBadge = new TitleBadgeManager(settings);
 
-    // 4. 获取下载历史并开启监听
-    // 详情页延迟初始化，避开 B 站首屏 DOM 剧变期
-    const isVideoPage = location.pathname.startsWith('/video/') || location.pathname.startsWith('/list/');
+    // 先订阅历史初始化和后续变化，不让同步请求决定界面何时可用。
     const historyService = DownloadHistoryService.getInstance();
-    historyService.refresh().then(() => {
-        setTimeout(() => {
-            showToast('视频增强模块加载完成');
-            // 专门监听 B 站典型的二级导航切换
-            const titleTag = document.querySelector('title');
-            if (titleTag) {
-                new MutationObserver(() => {
-                    refreshAll('二级导航切换');
-                }).observe(titleTag, { childList: true });
-            }
-            // 监听历史变化 (当其他模块触发下载成功时，自动通知渲染器刷新)
-            historyService.subscribe(() => {
-                refreshAll("历史变化刷新");
-            });
-
-            // 监听收藏变化
-            FavoriteService.getInstance().subscribe((bvid) => {
-                showToast('收藏变化刷新');
-                renderer.refreshVideo(bvid);
-                titleBadge.check();
-            });
-            scanner.start();
-            titleBadge.check();
-        }, isVideoPage ? 1500 : 0); //TODO 暂时添加延迟，后续优化
+    historyService.subscribe(() => {
+        refreshAll('历史变化刷新');
     });
+    VideoDataCenter.onInfoCooldownEnd(() => renderer.refreshAll());
+    FavoriteService.getInstance().subscribe((bvid) => {
+        showToast('收藏变化刷新');
+        renderer.refreshVideo(bvid);
+        titleBadge.check();
+    });
+
+    // 页面标题变化仍负责 SPA 路由切换后的刷新。
+    const titleTag = document.querySelector('title');
+    if (titleTag) {
+        new MutationObserver(() => {
+            refreshAll('二级导航切换');
+        }).observe(titleTag, { childList: true });
+    }
+
+    // 主标题可能晚于模块启动挂载；只在节点替换时检查，不以固定等待猜测加载时间。
+    let mainTitle: Element | null = null;
+    const titleSelector = SELECTORS.PLAY_PAGE.MAIN_VIDEO_TITLE.join(', ');
+    const checkTitleMount = () => {
+        const currentTitle = document.querySelector(titleSelector);
+        if (currentTitle === mainTitle) return;
+        mainTitle = currentTitle;
+        titleBadge.check();
+    };
+    FilterEngine.getInstance().onMutation(checkTitleMount);
+    scanner.start();
+    checkTitleMount();
+    void historyService.refresh();
+    showToast('视频增强模块加载完成');
+
 }
 
 export const ThumbnailEnhancerModule: Module = {

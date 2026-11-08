@@ -5,6 +5,7 @@
 
 import { Module } from '../types';
 import { STORAGE_KEYS } from '../constants';
+import { readChargingMode } from './charging/settings';
 import { bindFilterMenuDrag, getAlignmentClass, setAlignmentClass } from './floatingFilterMenuDrag';
 
 
@@ -218,96 +219,48 @@ function createMenu() {
     bindData();
 }
 
-function updateSegment(id: string, value: string) {
-    const parent = document.getElementById(id);
-    if (!parent) return;
-    parent.querySelectorAll('.gemini-segment-item').forEach(item => {
-        if ((item as HTMLElement).dataset.value === value) {
-            item.classList.add('active');
-        } else {
-            item.classList.remove('active');
-        }
-    });
-}
-
-function updateDurationControlsState(enabled: boolean) {
-    const controls = document.getElementById('gemini-duration-controls');
-    const minInput = document.getElementById('gemini-duration-min') as HTMLInputElement;
-    const maxInput = document.getElementById('gemini-duration-max') as HTMLInputElement;
-    const modeSelect = document.getElementById('gemini-duration-mode') as HTMLSelectElement;
-    if (controls) {
-        if (enabled) {
-            controls.classList.remove('gemini-disabled');
-            minInput.disabled = false;
-            maxInput.disabled = false;
-            modeSelect.disabled = false;
-        } else {
-            controls.classList.add('gemini-disabled');
-            minInput.disabled = true;
-            maxInput.disabled = true;
-            modeSelect.disabled = true;
-        }
-    }
-}
-
-function updateActiveBadgeState() {
-    const keys = [
-        STORAGE_KEYS.DURATION_FILTER_ENABLE,
-        STORAGE_KEYS.FILTER_LIKED,
-        STORAGE_KEYS.FILTER_FAVORITED,
-        STORAGE_KEYS.FILTER_DOWNLOADED,
-        STORAGE_KEYS.HIDE_CHARGING,
-        STORAGE_KEYS.FILTER_RESOLUTION_8K,
-        STORAGE_KEYS.FILTER_RESOLUTION_4K,
-        STORAGE_KEYS.FILTER_RESOLUTION_2K,
-        STORAGE_KEYS.FILTER_RESOLUTION_1080P,
-        STORAGE_KEYS.FILTER_RESOLUTION_720P,
-        STORAGE_KEYS.FILTER_RESOLUTION_SD
-    ];
-    
-    chrome.storage.sync.get(keys, (res) => {
-        const hasDuration = !!res[STORAGE_KEYS.DURATION_FILTER_ENABLE];
-        const hasInteraction = !!res[STORAGE_KEYS.FILTER_LIKED] || 
-                               !!res[STORAGE_KEYS.FILTER_FAVORITED] || 
-                               !!res[STORAGE_KEYS.FILTER_DOWNLOADED];
-        const hasResolution = !!res[STORAGE_KEYS.FILTER_RESOLUTION_8K] ||
-                              !!res[STORAGE_KEYS.FILTER_RESOLUTION_4K] ||
-                              !!res[STORAGE_KEYS.FILTER_RESOLUTION_2K] ||
-                              !!res[STORAGE_KEYS.FILTER_RESOLUTION_1080P] ||
-                              !!res[STORAGE_KEYS.FILTER_RESOLUTION_720P] ||
-                              !!res[STORAGE_KEYS.FILTER_RESOLUTION_SD];
-        let cMode = res[STORAGE_KEYS.HIDE_CHARGING];
-        if (typeof cMode === 'boolean') cMode = cMode ? 'hide' : 'off';
-        const hasCharging = cMode && cMode !== 'off';
-
-        const isActive = hasDuration || hasInteraction || hasResolution || hasCharging;
-        const toggle = document.getElementById('gemini-filter-toggle');
-        if (toggle) {
-            if (isActive) {
-                toggle.classList.add('gemini-active');
-            } else {
-                toggle.classList.remove('gemini-active');
-            }
-        }
-    });
-}
-
+/** 绑定本面板的固定控件，复用布尔项映射并从当前控件状态计算激活提示。 */
 function bindData() {
     const durationEnable = document.getElementById('gemini-duration-enable') as HTMLInputElement;
     const durationMin = document.getElementById('gemini-duration-min') as HTMLInputElement;
     const durationMax = document.getElementById('gemini-duration-max') as HTMLInputElement;
     const durationMode = document.getElementById('gemini-duration-mode') as HTMLSelectElement;
+    const durationControls = document.getElementById('gemini-duration-controls')!;
+    const toggle = document.getElementById('gemini-filter-toggle')!;
+    const chargingItems = Array.from(document.querySelectorAll<HTMLElement>('#gemini-charging-segmented .gemini-segment-item'));
+    const booleanControls = [
+        ['gemini-filter-liked', STORAGE_KEYS.FILTER_LIKED],
+        ['gemini-filter-favorited', STORAGE_KEYS.FILTER_FAVORITED],
+        ['gemini-filter-downloaded', STORAGE_KEYS.FILTER_DOWNLOADED],
+        ['gemini-filter-res-8k', STORAGE_KEYS.FILTER_RESOLUTION_8K],
+        ['gemini-filter-res-4k', STORAGE_KEYS.FILTER_RESOLUTION_4K],
+        ['gemini-filter-res-2k', STORAGE_KEYS.FILTER_RESOLUTION_2K],
+        ['gemini-filter-res-1080p', STORAGE_KEYS.FILTER_RESOLUTION_1080P],
+        ['gemini-filter-res-720p', STORAGE_KEYS.FILTER_RESOLUTION_720P],
+        ['gemini-filter-res-sd', STORAGE_KEYS.FILTER_RESOLUTION_SD]
+    ].map(([id, key]) => ({ key, input: document.getElementById(id) as HTMLInputElement }));
 
-    const filterLiked = document.getElementById('gemini-filter-liked') as HTMLInputElement;
-    const filterFavorited = document.getElementById('gemini-filter-favorited') as HTMLInputElement;
-    const filterDownloaded = document.getElementById('gemini-filter-downloaded') as HTMLInputElement;
+    /** 关闭时长筛选只禁用输入，保留已设置的范围和模式。 */
+    function updateDurationControlsState() {
+        const disabled = !durationEnable.checked;
+        durationControls.classList.toggle('gemini-disabled', disabled);
+        durationMin.disabled = disabled;
+        durationMax.disabled = disabled;
+        durationMode.disabled = disabled;
+    }
 
-    const filterRes8k = document.getElementById('gemini-filter-res-8k') as HTMLInputElement;
-    const filterRes4k = document.getElementById('gemini-filter-res-4k') as HTMLInputElement;
-    const filterRes2k = document.getElementById('gemini-filter-res-2k') as HTMLInputElement;
-    const filterRes1080p = document.getElementById('gemini-filter-res-1080p') as HTMLInputElement;
-    const filterRes720p = document.getElementById('gemini-filter-res-720p') as HTMLInputElement;
-    const filterResSd = document.getElementById('gemini-filter-res-sd') as HTMLInputElement;
+    /** 充电显示与执行层共用模式读取规则。 */
+    function updateChargingMode(value: unknown) {
+        const mode = readChargingMode(value);
+        chargingItems.forEach(item => item.classList.toggle('active', item.dataset.value === mode));
+    }
+
+    /** 控件已包含当前配置，不再为激活提示重复读取存储。 */
+    function updateActiveBadgeState() {
+        const active = durationEnable.checked || booleanControls.some(({ input }) => input.checked) ||
+            chargingItems.some(item => item.classList.contains('active') && item.dataset.value !== 'off');
+        toggle.classList.toggle('gemini-active', active);
+    }
 
     const keys = [
         STORAGE_KEYS.DURATION_FILTER_ENABLE,
@@ -315,16 +268,8 @@ function bindData() {
         STORAGE_KEYS.DURATION_FILTER_MAX,
         STORAGE_KEYS.DURATION_FILTER_MODE,
         STORAGE_KEYS.HIDE_CHARGING,
-        STORAGE_KEYS.FILTER_LIKED,
-        STORAGE_KEYS.FILTER_FAVORITED,
-        STORAGE_KEYS.FILTER_DOWNLOADED,
+        ...booleanControls.map(({ key }) => key),
         STORAGE_KEYS.FILTER_PANEL_EXPANDED,
-        STORAGE_KEYS.FILTER_RESOLUTION_8K,
-        STORAGE_KEYS.FILTER_RESOLUTION_4K,
-        STORAGE_KEYS.FILTER_RESOLUTION_2K,
-        STORAGE_KEYS.FILTER_RESOLUTION_1080P,
-        STORAGE_KEYS.FILTER_RESOLUTION_720P,
-        STORAGE_KEYS.FILTER_RESOLUTION_SD,
         STORAGE_KEYS.FILTER_PANEL_X,
         STORAGE_KEYS.FILTER_PANEL_Y,
         STORAGE_KEYS.FILTER_PANEL_ALIGNMENT
@@ -334,8 +279,7 @@ function bindData() {
         const container = document.getElementById('gemini-floating-filter')!;
         const expanded = !!res[STORAGE_KEYS.FILTER_PANEL_EXPANDED];
         const panel = document.getElementById('gemini-filter-panel')!;
-        const toggle = document.getElementById('gemini-filter-toggle')!;
-        
+
         const posX = res[STORAGE_KEYS.FILTER_PANEL_X] as number | undefined;
         const posY = res[STORAGE_KEYS.FILTER_PANEL_Y] as number | undefined;
         if (typeof posX === 'number' && typeof posY === 'number') {
@@ -360,95 +304,45 @@ function bindData() {
         durationMin.value = (res[STORAGE_KEYS.DURATION_FILTER_MIN] as number)?.toString() || '';
         durationMax.value = (res[STORAGE_KEYS.DURATION_FILTER_MAX] as number)?.toString() || '';
         durationMode.value = (res[STORAGE_KEYS.DURATION_FILTER_MODE] as string) || 'hide';
-        
-        updateDurationControlsState(durationEnable.checked);
-
-        filterLiked.checked = !!res[STORAGE_KEYS.FILTER_LIKED];
-        filterFavorited.checked = !!res[STORAGE_KEYS.FILTER_FAVORITED];
-        filterDownloaded.checked = !!res[STORAGE_KEYS.FILTER_DOWNLOADED];
-
-        filterRes8k.checked = !!res[STORAGE_KEYS.FILTER_RESOLUTION_8K];
-        filterRes4k.checked = !!res[STORAGE_KEYS.FILTER_RESOLUTION_4K];
-        filterRes2k.checked = !!res[STORAGE_KEYS.FILTER_RESOLUTION_2K];
-        filterRes1080p.checked = !!res[STORAGE_KEYS.FILTER_RESOLUTION_1080P];
-        filterRes720p.checked = !!res[STORAGE_KEYS.FILTER_RESOLUTION_720P];
-        filterResSd.checked = !!res[STORAGE_KEYS.FILTER_RESOLUTION_SD];
-
-        let cMode = res[STORAGE_KEYS.HIDE_CHARGING] as string | boolean;
-        if (typeof cMode === 'boolean') cMode = cMode ? 'hide' : 'off';
-        updateSegment('gemini-charging-segmented', (cMode as string) || 'off');
-
+        updateDurationControlsState();
+        booleanControls.forEach(({ key, input }) => { input.checked = !!res[key]; });
+        updateChargingMode(res[STORAGE_KEYS.HIDE_CHARGING]);
         updateActiveBadgeState();
     });
 
-    // 监听输入并更新
+    // 监听输入并更新；激活提示在本地相关控件变化后立即刷新。
     durationEnable.addEventListener('change', () => {
         chrome.storage.sync.set({ [STORAGE_KEYS.DURATION_FILTER_ENABLE]: durationEnable.checked });
-        updateDurationControlsState(durationEnable.checked);
+        updateDurationControlsState();
+        updateActiveBadgeState();
     });
-
     durationMin.addEventListener('input', () => {
         chrome.storage.sync.set({ [STORAGE_KEYS.DURATION_FILTER_MIN]: parseInt(durationMin.value) || 0 });
     });
-
     durationMax.addEventListener('input', () => {
         chrome.storage.sync.set({ [STORAGE_KEYS.DURATION_FILTER_MAX]: parseInt(durationMax.value) || 0 });
     });
-
     durationMode.addEventListener('change', () => {
         chrome.storage.sync.set({ [STORAGE_KEYS.DURATION_FILTER_MODE]: durationMode.value });
     });
-
-    filterLiked.addEventListener('change', () => {
-        chrome.storage.sync.set({ [STORAGE_KEYS.FILTER_LIKED]: filterLiked.checked });
+    booleanControls.forEach(({ key, input }) => {
+        input.addEventListener('change', () => {
+            chrome.storage.sync.set({ [key]: input.checked });
+            updateActiveBadgeState();
+        });
     });
-
-    filterFavorited.addEventListener('change', () => {
-        chrome.storage.sync.set({ [STORAGE_KEYS.FILTER_FAVORITED]: filterFavorited.checked });
-    });
-
-    filterDownloaded.addEventListener('change', () => {
-        chrome.storage.sync.set({ [STORAGE_KEYS.FILTER_DOWNLOADED]: filterDownloaded.checked });
-    });
-
-    filterRes8k.addEventListener('change', () => {
-        chrome.storage.sync.set({ [STORAGE_KEYS.FILTER_RESOLUTION_8K]: filterRes8k.checked });
-    });
-
-    filterRes4k.addEventListener('change', () => {
-        chrome.storage.sync.set({ [STORAGE_KEYS.FILTER_RESOLUTION_4K]: filterRes4k.checked });
-    });
-
-    filterRes2k.addEventListener('change', () => {
-        chrome.storage.sync.set({ [STORAGE_KEYS.FILTER_RESOLUTION_2K]: filterRes2k.checked });
-    });
-
-    filterRes1080p.addEventListener('change', () => {
-        chrome.storage.sync.set({ [STORAGE_KEYS.FILTER_RESOLUTION_1080P]: filterRes1080p.checked });
-    });
-
-    filterRes720p.addEventListener('change', () => {
-        chrome.storage.sync.set({ [STORAGE_KEYS.FILTER_RESOLUTION_720P]: filterRes720p.checked });
-    });
-
-    filterResSd.addEventListener('change', () => {
-        chrome.storage.sync.set({ [STORAGE_KEYS.FILTER_RESOLUTION_SD]: filterResSd.checked });
-    });
-
-    // 分段选择器事件
-    document.querySelectorAll('#gemini-charging-segmented .gemini-segment-item').forEach(item => {
+    chargingItems.forEach(item => {
         item.addEventListener('click', () => {
-            const val = (item as HTMLElement).dataset.value;
-            chrome.storage.sync.set({ [STORAGE_KEYS.HIDE_CHARGING]: val });
+            chrome.storage.sync.set({ [STORAGE_KEYS.HIDE_CHARGING]: item.dataset.value });
         });
     });
 
-    // 监听外部存储变化
-    chrome.storage.onChanged.addListener((changes) => {
+    // 外部变化只更新关联控件；坐标、展开状态等变化无需重算筛选提示。
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'sync') return;
         if (changes[STORAGE_KEYS.DURATION_FILTER_ENABLE]) {
-            const enabled = !!changes[STORAGE_KEYS.DURATION_FILTER_ENABLE].newValue;
-            durationEnable.checked = enabled;
-            updateDurationControlsState(enabled);
+            durationEnable.checked = !!changes[STORAGE_KEYS.DURATION_FILTER_ENABLE].newValue;
+            updateDurationControlsState();
         }
         if (changes[STORAGE_KEYS.DURATION_FILTER_MIN]) {
             durationMin.value = (changes[STORAGE_KEYS.DURATION_FILTER_MIN].newValue as number)?.toString() || '';
@@ -457,44 +351,17 @@ function bindData() {
             durationMax.value = (changes[STORAGE_KEYS.DURATION_FILTER_MAX].newValue as number)?.toString() || '';
         }
         if (changes[STORAGE_KEYS.DURATION_FILTER_MODE]) {
-            durationMode.value = changes[STORAGE_KEYS.DURATION_FILTER_MODE].newValue as string;
+            durationMode.value = (changes[STORAGE_KEYS.DURATION_FILTER_MODE].newValue as string) || 'hide';
         }
-
-        if (changes[STORAGE_KEYS.FILTER_LIKED]) {
-            filterLiked.checked = !!changes[STORAGE_KEYS.FILTER_LIKED].newValue;
-        }
-        if (changes[STORAGE_KEYS.FILTER_FAVORITED]) {
-            filterFavorited.checked = !!changes[STORAGE_KEYS.FILTER_FAVORITED].newValue;
-        }
-        if (changes[STORAGE_KEYS.FILTER_DOWNLOADED]) {
-            filterDownloaded.checked = !!changes[STORAGE_KEYS.FILTER_DOWNLOADED].newValue;
-        }
-
-        if (changes[STORAGE_KEYS.FILTER_RESOLUTION_8K]) {
-            filterRes8k.checked = !!changes[STORAGE_KEYS.FILTER_RESOLUTION_8K].newValue;
-        }
-        if (changes[STORAGE_KEYS.FILTER_RESOLUTION_4K]) {
-            filterRes4k.checked = !!changes[STORAGE_KEYS.FILTER_RESOLUTION_4K].newValue;
-        }
-        if (changes[STORAGE_KEYS.FILTER_RESOLUTION_2K]) {
-            filterRes2k.checked = !!changes[STORAGE_KEYS.FILTER_RESOLUTION_2K].newValue;
-        }
-        if (changes[STORAGE_KEYS.FILTER_RESOLUTION_1080P]) {
-            filterRes1080p.checked = !!changes[STORAGE_KEYS.FILTER_RESOLUTION_1080P].newValue;
-        }
-        if (changes[STORAGE_KEYS.FILTER_RESOLUTION_720P]) {
-            filterRes720p.checked = !!changes[STORAGE_KEYS.FILTER_RESOLUTION_720P].newValue;
-        }
-        if (changes[STORAGE_KEYS.FILTER_RESOLUTION_SD]) {
-            filterResSd.checked = !!changes[STORAGE_KEYS.FILTER_RESOLUTION_SD].newValue;
-        }
-
+        booleanControls.forEach(({ key, input }) => {
+            if (changes[key]) input.checked = !!changes[key].newValue;
+        });
         if (changes[STORAGE_KEYS.HIDE_CHARGING]) {
-            let newVal = changes[STORAGE_KEYS.HIDE_CHARGING].newValue;
-            if (typeof newVal === 'boolean') newVal = newVal ? 'hide' : 'off';
-            updateSegment('gemini-charging-segmented', newVal as string);
+            updateChargingMode(changes[STORAGE_KEYS.HIDE_CHARGING].newValue);
         }
-
-        updateActiveBadgeState();
+        if (changes[STORAGE_KEYS.DURATION_FILTER_ENABLE] || changes[STORAGE_KEYS.HIDE_CHARGING] ||
+            booleanControls.some(({ key }) => changes[key])) {
+            updateActiveBadgeState();
+        }
     });
 }

@@ -1,36 +1,72 @@
-// src/background.ts
+// 后台请求代理；下载历史的同步与清空按操作顺序提交，界面通过存储变更读取结果。
+let historyOperations: Promise<void> = Promise.resolve();
+let historySync: Promise<string[]> | null = null;
+
+/** 串行提交下载历史，保证先发出的同步不能在清空完成后写回。 */
+function enqueueHistoryOperation(operation: () => Promise<string[]>): Promise<string[]> {
+    const task = historyOperations.then(operation);
+    // 错误由当前请求的响应报告；后续操作仍应继续执行。
+    historyOperations = task.then(() => undefined, () => undefined);
+    return task;
+}
+
+/** 同一轮同步共用一次请求；存储写入完成后才报告成功。 */
+function syncDownloadHistory(): Promise<string[]> {
+    if (historySync) return historySync;
+    const task = enqueueHistoryOperation(async () => {
+        const response = await fetch('http://127.0.0.1:16889/history');
+        if (!response.ok) throw new Error(`下载历史请求失败：HTTP ${response.status}`);
+        const result = await response.json();
+        if (!result.success || !Array.isArray(result.data) ||
+            !result.data.every((bvid: unknown) => typeof bvid === 'string')) {
+            throw new Error('下载历史响应格式无效');
+        }
+        const history: string[] = result.data;
+        await chrome.storage.local.set({ download_history: history });
+        return history;
+    }).finally(() => {
+        if (historySync === task) historySync = null;
+    });
+    historySync = task;
+    return task;
+}
+
+/** 清空形成新的操作边界，之后显式发起的同步排在清空之后。 */
+function clearDownloadHistory(): Promise<string[]> {
+    historySync = null;
+    return enqueueHistoryOperation(async () => {
+        await chrome.storage.local.set({ download_history: [] });
+        return [];
+    });
+}
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    // 1. 获取视频详细信息 (复用 fetchCover 的逻辑，建议把 action 名字统一一下，或者兼容旧的)
-    // 这里的 view 接口包含了：分辨率(dimension)、分P数(videos)、封面(pic)
-    if (request.action === 'fetchVideoInfo' || request.action === 'fetchCover') {
+    // 视频信息、封面及充电识别共用详情请求，保留登录凭据和风控信号。
+    if (request.action === 'fetchVideoInfo') {
         const url = `https://api.bilibili.com/x/web-interface/view?bvid=${request.bvid}`;
         fetch(url, {
             credentials: 'include',
-            headers: {
-                'Referer': 'https://www.bilibili.com/'
+            headers: { 'Referer': 'https://www.bilibili.com/' }
+        }).then(async response => {
+            if (response.status === 412) {
+                return { success: false, error: '视频详情请求触发风控（HTTP 412）', riskControl: true };
             }
-        })
-            .then(async res => {
-                if (!res.ok) {
-                    throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-                }
-                const text = await res.text();
-                try {
-                    return JSON.parse(text);
-                } catch (e) {
-                    throw new Error(`Invalid JSON (Starts with: ${text.slice(0, 20)}...)`);
-                }
-            })
-            .then(data => {
-
-                sendResponse({ success: true, data: data });
-            })
-            .catch(err => {
-                console.error('[Background] fetchVideoInfo for', request.bvid, 'Error:', err);
-                sendResponse({ success: false, error: err.toString() });
-            });
-        return true; 
+            const text = await response.text();
+            let data: unknown;
+            try {
+                data = JSON.parse(text);
+            } catch {
+                return { success: false, error: '视频详情响应不是有效 JSON', riskControl: text.includes('<!DOCTYPE html>') };
+            }
+            if (!response.ok) {
+                throw new Error(`视频详情请求失败：HTTP ${response.status}`);
+            }
+            return { success: true, data };
+        }).then(sendResponse).catch(error => {
+            console.error('[Background] 获取视频详情失败:', request.bvid, error);
+            sendResponse({ success: false, error: String(error) });
+        });
+        return true;
     }
 
     // 2. 新增：获取关注列表请求 (代理 fetch)
@@ -46,61 +82,38 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         
         return true; // 异步响应
     }
-    // 3. 新增：下载图片 (转为 Base64 返回，解决跨域下载问题)
+    // 图片下载失败明确返回错误，不将 HTTP 错误页面当作图片。
     if (request.action === 'fetchImageBlob') {
         fetch(request.url)
-            .then(response => response.blob())
-            .then(blob => {
-                // 将 Blob 转为 DataURL (Base64) 传回给 Content Script
+            .then(response => {
+                if (!response.ok) throw new Error(`封面下载失败：HTTP ${response.status}`);
+                return response.blob();
+            })
+            .then(blob => new Promise<string>((resolve, reject) => {
+                // 将 Blob 转为 DataURL，交给内容脚本触发下载。
                 const reader = new FileReader();
-                reader.onloadend = () => {
-                    sendResponse({ success: true, data: reader.result });
+                reader.onload = () => {
+                    if (typeof reader.result === 'string') resolve(reader.result);
+                    else reject(new Error('封面图片转换结果无效'));
                 };
+                reader.onerror = () => reject(reader.error || new Error('封面图片读取失败'));
+                reader.onabort = () => reject(new Error('封面图片读取已取消'));
                 reader.readAsDataURL(blob);
-            })
+            }))
+            .then(data => sendResponse({ success: true, data }))
             .catch(error => {
-                sendResponse({ success: false, error: error.toString() });
-            });
-        return true; // 异步等待
-    }
-
-    // 2. 新增：从本地服务获取下载历史
-    if (request.action === 'fetchDownloadHistory') {
-        const url = 'http://127.0.0.1:16889/history';
-        fetch(url)
-            .then(res => res.json())
-            .then(res => {
-                if (res.success && Array.isArray(res.data)) {
-                    // 持久化存储到 local，以便离线使用
-                    const normalizedData = res.data;
-                    chrome.storage.local.set({ download_history: normalizedData });
-                    sendResponse({ success: true, data: normalizedData });
-                } else {
-                    sendResponse({ success: false, error: 'Invalid data format' });
-                }
-            })
-            .catch(err => {
-                // 如果请求失败（下载器没开），尝试返回缓存
-                console.warn('[Background] fetchDownloadHistory failed:', err);
-                let errorMsg = err.toString();
-                if (errorMsg.includes('Failed to fetch')) {
-                    errorMsg = '无法连接到下载器服务';
-                }
-                chrome.storage.local.get(['download_history'], (cache) => {
-                    sendResponse({ 
-                        success: false, 
-                        error: errorMsg, 
-                        cachedData: cache.download_history || [] 
-                    });
-                });
+                console.error('[Background] 下载封面失败:', error);
+                sendResponse({ success: false, error: String(error) });
             });
         return true;
     }
 
-    // 新增：清空插件本地下载记录缓存
-    if (request.action === 'clearDownloadHistory') {
-        chrome.storage.local.set({ download_history: [] }, () => {
-            sendResponse({ success: true });
+    // 同步与清空统一由后台提交，所有页面通过 storage.onChanged 接收一次状态更新。
+    if (request.action === 'fetchDownloadHistory' || request.action === 'clearDownloadHistory') {
+        const operation = request.action === 'fetchDownloadHistory' ? syncDownloadHistory() : clearDownloadHistory();
+        operation.then(data => sendResponse({ success: true, data })).catch(error => {
+            console.warn('[Background] 下载历史操作失败:', request.action, error);
+            sendResponse({ success: false, error: String(error) });
         });
         return true;
     }

@@ -1,4 +1,5 @@
 // 固定的下载、互动和视频信息角标，由 ThumbnailRenderer 按优先级调用。
+import { FilterEngine } from '../../services/FilterEngine';
 import { VideoDataCenter } from '../../services/DataCenter';
 import { DownloadHistoryService } from '../../services/downloadHistory';
 import { isFavoritePage } from '../../utils/dom';
@@ -34,11 +35,12 @@ export function renderDownloadedBadge(target: ThumbnailTarget, settings: Thumbna
 /** 查询互动状态并更新角标；收藏夹内不重复显示已收藏标签。 */
 export async function renderStatusBadge(target: ThumbnailTarget, settings: ThumbnailSettings) {
     const { element, bvid, titleEl, container } = target;
-    if (!settings.enableStatus || DownloadHistoryService.getInstance().has(bvid)) return;
+    if (!settings.enableStatus || (settings.enableDownloaded && DownloadHistoryService.getInstance().has(bvid))) return;
 
     const data = await VideoDataCenter.getVideoRelation(bvid);
     // 查询期间可能关闭功能或下载视频，写入时仍遵守当前开关与下载优先级。
-    if (!isCurrentTarget(target) || !settings.enableStatus || DownloadHistoryService.getInstance().has(bvid)) return;
+    if (!isCurrentTarget(target) || !settings.enableStatus ||
+        (settings.enableDownloaded && DownloadHistoryService.getInstance().has(bvid))) return;
     if (!data) {
         titleEl?.classList.remove('bili-title-favorited', 'bili-title-liked');
         return;
@@ -89,6 +91,7 @@ export async function renderInfoBadges(target: ThumbnailTarget, settings: Thumbn
 
 /** 网络响应只写入仍在页面内、且仍对应同一视频的目标。 */
 export function isCurrentTarget(target: ThumbnailTarget): boolean {
-    return target.element.isConnected && target.element.dataset.targetBvid === target.bvid &&
-        target.container.isConnected && (!target.titleEl || target.titleEl.isConnected);
+    return FilterEngine.getInstance().isCurrent(target.element, target.identity) &&
+        target.container.isConnected && target.card.contains(target.container) &&
+        (!target.titleEl || (target.titleEl.isConnected && target.card.contains(target.titleEl)));
 }

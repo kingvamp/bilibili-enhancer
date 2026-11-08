@@ -1,3 +1,4 @@
+// 统一卡片身份、DOM 通知与多规则视觉效果，供筛选器和增强模块复用。
 import { SELECTORS } from '../constants/selectors';
 import { findVideoCardWrapper, extractBvid, findCoverInElement } from '../utils/dom';
 
@@ -17,10 +18,17 @@ const MODE_PRIORITY: Record<FilterMode, number> = {
     'off': 0
 };
 
+/** 引用本身表示一次卡片身份；同 BV 再次出现也可属于新的身份。 */
+export interface CardIdentity {
+    readonly bvid: string | null;
+}
+
 interface CardState {
-    bvid: string | null;
+    identity: CardIdentity;
     filters: Map<string, FilterMode>;
     currentMode: FilterMode;
+    wrapper: HTMLElement | null;
+    mask: HTMLElement | null;
 }
 
 export class FilterEngine {
@@ -56,40 +64,103 @@ export class FilterEngine {
     public onMutation(callback: () => void) {
         this.mutationListeners.push(callback);
         this.ensureObserver();
+        return () => { this.mutationListeners = this.mutationListeners.filter(listener => listener !== callback); };
     }
 
-    /**
-     * 确保全局唯一 MutationObserver 已启动（幂等）
-     */
+    /** 启动共享观察，覆盖节点替换、文本更新及视频身份属性变化。 */
     private ensureObserver() {
         if (this.observer) return;
-
-        this.observer = new MutationObserver((mutations) => {
-            // 通知通用 DOM 变化监听器
-            for (const cb of this.mutationListeners) {
-                cb();
-            }
-
-            // 仅当扫描已启动且有新增节点时，触发视频卡片扫描
-            if (this.scanStarted && mutations.some(m => m.addedNodes.length > 0)) {
-                this.debouncedScan();
-            }
+        this.observer = new MutationObserver(records => this.handleMutations(records));
+        this.observer.observe(document.body, {
+            childList: true, subtree: true, characterData: true,
+            attributes: true, attributeOldValue: true,
+            attributeFilter: ['href', 'data-key', 'class']
         });
-        this.observer.observe(document.body, { childList: true, subtree: true });
+    }
+
+    /** 插件装饰内部变化不影响原生卡片，避免渲染触发下一轮渲染。 */
+    private isDecoration(node: Node): boolean {
+        const element = node instanceof Element ? node : node.parentElement;
+        return !!element?.closest(
+            '.my-status-tag, .bili-res-badge, .bili-p-count, .bili-enhanced-marker, ' +
+            '.gemini-charging-badge, .gemini-universal-mask, .gm-quick-fav-hover, ' +
+            '.gm-toolbar-group, .bili-space-video-stats, .gemini-toast, ' +
+            '#gemini-floating-filter, #bili-ms-display, #bili-enhancer-toast-container, #bili-hover-preview'
+        );
+    }
+
+    /** 先失效旧身份再批量通知，保留一次观察批次内 A→B→A 的变化。 */
+    private handleMutations(records: MutationRecord[]) {
+        const invalidated = new Set<HTMLElement>();
+        let changed = false;
+        for (const record of records) {
+            if (this.isDecoration(record.target)) continue;
+            if (record.type === 'attributes') {
+                const target = record.target as HTMLElement;
+                const name = record.attributeName!;
+                if (name === 'class') {
+                    // 原生骨架、卡片类型及导航激活态可能只修改 class。
+                    if (record.oldValue !== target.getAttribute(name)) changed = true;
+                    continue;
+                }
+                if (extractBvid(record.oldValue) === extractBvid(target.getAttribute(name))) continue;
+                for (const element of this.states.keys()) {
+                    if (element === target || element.contains(target)) invalidated.add(element);
+                }
+            } else if (record.type === 'childList') {
+                const removed = Array.from(record.removedNodes);
+                // 只添加装饰不需要扫描；装饰被原生重绘移除时仍须恢复。
+                if (!removed.length && Array.from(record.addedNodes).every(node => this.isDecoration(node))) continue;
+                for (const element of this.states.keys()) {
+                    if (removed.some(node => node === element || node.contains(element))) {
+                        invalidated.add(element);
+                    } else if (element.contains(record.target) && removed.some(node => node instanceof Element &&
+                        (node.matches(SELECTORS.SCANNER.VIDEO_LINK + ', ' + SELECTORS.SCANNER.DATA_KEY_BV) ||
+                         node.querySelector(SELECTORS.SCANNER.VIDEO_LINK + ', ' + SELECTORS.SCANNER.DATA_KEY_BV)))) {
+                        invalidated.add(element);
+                    }
+                }
+            }
+            changed = true;
+        }
+        for (const element of invalidated) this.resetState(element, this.tryExtractBvid(element));
+        if (changed) this.debouncedScan();
+    }
+
+    /** 在异步结果写入前读取尚未派发的身份变化，避免微任务顺序留下旧写入窗口。 */
+    private flushMutations() {
+        const records = this.observer?.takeRecords();
+        if (records?.length) this.handleMutations(records);
+    }
+
+    /** 返回当前 DOM 对应的身份对象，可用于保存异步任务的起点。 */
+    public getIdentity(card: HTMLElement): CardIdentity {
+        this.ensureObserver();
+        this.flushMutations();
+        const bvid = this.tryExtractBvid(card);
+        const state = this.states.get(card);
+        return state && state.identity.bvid === bvid ? state.identity : this.resetState(card, bvid).identity;
+    }
+
+    /** 同时校验节点存活、当前 BV 与身份引用，拒绝旧一轮响应。 */
+    public isCurrent(card: HTMLElement, identity: CardIdentity): boolean {
+        return card.isConnected && this.getIdentity(card) === identity;
+    }
+
+    /** 身份变化时移除旧筛选效果，不把上一视频的结果带到复用节点。 */
+    private resetState(card: HTMLElement, bvid: string | null): CardState {
+        const previous = this.states.get(card);
+        if (previous) this.clearStyle(previous);
+        const state: CardState = { identity: { bvid }, filters: new Map(), currentMode: 'off', wrapper: null, mask: null };
+        this.states.set(card, state);
+        return state;
     }
 
     /**
      * 应用过滤规则
      */
     public apply(card: HTMLElement, filterId: string, mode: FilterMode) {
-        if (!this.states.has(card)) {
-            this.states.set(card, {
-                bvid: this.tryExtractBvid(card),
-                filters: new Map(),
-                currentMode: 'off'
-            });
-        }
-
+        this.getIdentity(card);
         const state = this.states.get(card)!;
         state.filters.set(filterId, mode);
         this.recompute(card);
@@ -102,43 +173,43 @@ export class FilterEngine {
         if (this.scanStarted) return;
         this.scanStarted = true;
 
-        this.scan();
         this.ensureObserver();
-
-        // 定期检查（兜底）
-        window.setInterval(() => this.scan(), 5000);
+        this.scan();
     }
 
     /**
      * 强制重新扫描并应用所有过滤器
      */
-    public reprocess() {
-        this.scan();
+    public reprocess(bvid?: string) {
+        this.scanStarted = true;
+        this.ensureObserver();
+        this.scan(bvid);
     }
 
+    /** 合并一批变更，不因持续 DOM 更新无限推迟处理。 */
     private debouncedScan() {
-        if (this.scanTimeout) clearTimeout(this.scanTimeout);
-        this.scanTimeout = window.setTimeout(() => this.scan(), 200);
+        if (this.scanTimeout !== undefined) return;
+        this.scanTimeout = window.setTimeout(() => {
+            this.scanTimeout = undefined;
+            this.mutationListeners.forEach(callback => callback());
+            if (this.scanStarted) this.scan();
+        }, 200);
     }
 
-    private scan() {
-        // 清理已脱离 DOM 的卡片引用，防止内存泄漏
-        for (const [card] of this.states) {
-            if (!card.isConnected) {
+    private scan(onlyBvid?: string) {
+        this.flushMutations();
+        // 清理已脱离 DOM 的引用及过滤效果，节点再次挂载时重新建立身份。
+        for (const [card, state] of this.states) {
+            if (!card.isConnected || (state.filters.size > 0 && !card.matches(SELECTORS.VIDEO_CARD.ENTITY.join(', ')))) {
+                this.clearStyle(state);
                 this.states.delete(card);
             }
         }
-
         const cards = document.querySelectorAll<HTMLElement>(SELECTORS.VIDEO_CARD.ENTITY.join(', '));
         cards.forEach(card => {
-            let bvid = null;
-            if (this.states.has(card)) {
-                bvid = this.states.get(card)!.bvid;
-            } else {
-                bvid = this.tryExtractBvid(card);
-            }
-            
-            this.scanListeners.forEach(cb => cb(card, bvid));
+            const identity = this.getIdentity(card);
+            if (onlyBvid !== undefined && identity.bvid !== onlyBvid) return;
+            this.scanListeners.forEach(callback => callback(card, identity.bvid));
         });
     }
 
@@ -149,67 +220,62 @@ export class FilterEngine {
         let maxPriority = -1;
         let finalMode: FilterMode = 'off';
 
-        state.filters.forEach((mode) => {
+        for (const mode of state.filters.values()) {
             const priority = MODE_PRIORITY[mode];
             if (priority > maxPriority) {
                 maxPriority = priority;
                 finalMode = mode;
             }
-        });
-
-        if (state.currentMode !== finalMode) {
-            this.applyStyle(card, finalMode, state.currentMode);
-            state.currentMode = finalMode;
         }
+
+        const wrapperChanged = (finalMode === 'hide' || finalMode === 'dim') && state.wrapper !== findVideoCardWrapper(card);
+        const maskMissing = finalMode === 'mask' && (!state.mask?.isConnected || !card.contains(state.mask));
+        if (state.currentMode !== finalMode || wrapperChanged || maskMissing) this.applyStyle(card, finalMode, state);
     }
 
-    private applyStyle(card: HTMLElement, mode: FilterMode, oldMode: FilterMode) {
-        const wrapper = findVideoCardWrapper(card);
-        
-        // 1. 清理旧效果
-        if (oldMode === 'hide') wrapper.style.removeProperty('display');
-        if (oldMode === 'dim') wrapper.style.removeProperty('opacity');
-        if (oldMode === 'mask') this.removeMask(card);
+    /** 清理实际写入过的节点，卡片脱离旧包装层后也能恢复旧布局。 */
+    private clearStyle(state: CardState) {
+        if (state.currentMode === 'hide') state.wrapper?.style.removeProperty('display');
+        if (state.currentMode === 'dim') state.wrapper?.style.removeProperty('opacity');
+        state.mask?.remove();
+        state.wrapper = null;
+        state.mask = null;
+        state.currentMode = 'off';
+    }
 
-        // 2. 应用新效果
-        switch (mode) {
-            case 'hide':
-                wrapper.style.setProperty('display', 'none', 'important');
-                break;
-            case 'dim':
-                wrapper.style.setProperty('opacity', '0.2', 'important');
-                break;
-            case 'mask':
-                this.addMask(card);
-                break;
-            case 'off':
-            default:
-                // 已经清理过了
-                break;
+    /** 清除旧作用点后，在当前包装层或封面应用新的过滤效果。 */
+    private applyStyle(card: HTMLElement, mode: FilterMode, state: CardState) {
+        this.clearStyle(state);
+        if (mode === 'hide' || mode === 'dim') {
+            state.wrapper = findVideoCardWrapper(card);
+            if (mode === 'hide') state.wrapper.style.setProperty('display', 'none', 'important');
+            else state.wrapper.style.setProperty('opacity', '0.2', 'important');
+        } else if (mode === 'mask') {
+            state.mask = this.addMask(card);
         }
+        state.currentMode = mode;
     }
 
     private tryExtractBvid(card: HTMLElement): string | null {
-        // 复用之前的提取逻辑
-        const links = card.querySelectorAll<HTMLAnchorElement>('a[href*="/video/BV"], a[href*="bvid=BV"]');
-        for (const link of links) {
-            const found = extractBvid(link.href) || extractBvid(link.getAttribute('href'));
-            if (found) return found;
+        // 视频身份只来自链接自身与原生 data-key，不维护第二份 BV 镜像。
+        if (card instanceof HTMLAnchorElement) {
+            return extractBvid(card.getAttribute('href')) || extractBvid(card.getAttribute('data-key'));
         }
-        const withKey = card.querySelector('[data-key^="BV"]') as HTMLElement | null;
-        if (withKey && withKey.dataset.key) return withKey.dataset.key;
-        if (card.dataset.key?.startsWith('BV')) return card.dataset.key;
-        if (card.dataset.targetBvid) return card.dataset.targetBvid;
+        if (card.dataset.key?.startsWith('BV')) return extractBvid(card.dataset.key);
+        const link = card.querySelector<HTMLAnchorElement>(SELECTORS.SCANNER.VIDEO_LINK);
+        if (link) return extractBvid(link.getAttribute('href'));
+        const withKey = card.querySelector<HTMLElement>(SELECTORS.SCANNER.DATA_KEY_BV);
+        if (withKey) return extractBvid(withKey.dataset.key ?? null);
         return null;
     }
 
-    private addMask(card: HTMLElement) {
+    private addMask(card: HTMLElement): HTMLElement {
         const cover = findCoverInElement(card) || card;
         if (getComputedStyle(cover).position === 'static') {
             cover.style.position = 'relative';
         }
 
-        let mask = cover.querySelector('.gemini-universal-mask');
+        let mask = cover.querySelector<HTMLElement>('.gemini-universal-mask');
         if (!mask) {
             mask = document.createElement('div');
             mask.className = 'gemini-universal-mask';
@@ -224,11 +290,6 @@ export class FilterEngine {
             mask.innerHTML = `<span style="font-size:14px;">已屏蔽</span>`;
             cover.appendChild(mask);
         }
-    }
-
-    private removeMask(card: HTMLElement) {
-        const cover = findCoverInElement(card) || card;
-        const mask = cover.querySelector('.gemini-universal-mask');
-        if (mask) mask.remove();
+        return mask;
     }
 }

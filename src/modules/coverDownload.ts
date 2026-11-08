@@ -1,9 +1,10 @@
-// src/modules/coverDownload.ts
+// 播放页封面预览与下载；图片请求经 ApiService 交给后台，错误显式报告。
 import { Module } from '../types';
 import { COVER_SIZES, STORAGE_KEYS, DOM_IDS } from '../constants';
 import { showToast } from '../utils/toast';
 import { ToolbarManager } from '../services/toolbarManager';
 import { ICONS } from '../constants/icons';
+import { ApiService } from '../services/api';
 
 
 function getCoverUrl(): string | null {
@@ -26,43 +27,34 @@ function sanitizeFileName(name: string): string {
     return name.replace(/[\\/:*?"<>|]/g, '_').trim();
 }
 
-// === 下载逻辑 ===
-function downloadAction(container: HTMLElement) {
-    const coverUrl = getCoverUrl();
-    if (!coverUrl) {
-        showToast('❌ 未找到封面信息');
-        return;
-    }
-
-    const textSpan = container.querySelector('.bili-cover-text') as HTMLElement;
+/** 下载点击时的封面，所有结束路径统一恢复按钮，不另开页面。 */
+async function downloadAction(container: HTMLElement) {
+    if (container.dataset.loading === 'true') return;
+    container.dataset.loading = 'true';
+    const textSpan = container.querySelector<HTMLElement>('.bili-cover-text');
     if (textSpan) textSpan.innerText = '下载中...';
-
-    const titleElement = document.querySelector('h1.video-title') || document.title;
-    const titleText = (titleElement instanceof HTMLElement ? titleElement.innerText : titleElement) || 'cover';
-    const bvId = getBvId();
-    const fileName = sanitizeFileName(`${titleText} [${bvId}]`) + '.jpg';
-
-    if (!chrome.runtime?.id) return;
+    let link: HTMLAnchorElement | null = null;
 
     try {
-        chrome.runtime.sendMessage({ action: 'fetchImageBlob', url: coverUrl }, (response) => {
-            if (response && response.success && response.data) {
-                const link = document.createElement('a');
-                link.href = response.data;
-                link.download = fileName;
-                document.body.appendChild(link);
-                link.click();
-                document.body.removeChild(link);
-                showToast('✅ 封面已下载');
-            } else {
-                window.open(coverUrl, '_blank');
-                showToast('⚠️ 下载失败，已在新标签页打开');
-            }
-            if (textSpan) textSpan.innerText = '封面';
-        });
-    } catch (e) {
-        const span = container.querySelector('.bili-cover-text') as HTMLElement;
-        if (span) span.innerText = '封面';
+        const coverUrl = getCoverUrl();
+        if (!coverUrl) throw new Error('未找到封面信息');
+        const titleElement = document.querySelector('h1.video-title') || document.title;
+        const titleText = (titleElement instanceof HTMLElement ? titleElement.innerText : titleElement) || 'cover';
+        const fileName = sanitizeFileName(`${titleText} [${getBvId()}]`) + '.jpg';
+        const imageData = await ApiService.fetchImageData(coverUrl);
+        link = document.createElement('a');
+        link.href = imageData;
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        showToast('✅ 封面已下载');
+    } catch (error) {
+        console.error('[CoverDownload] 封面下载失败:', error);
+        showToast(`❌ 封面下载失败: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+        link?.remove();
+        delete container.dataset.loading;
+        if (textSpan) textSpan.innerText = '封面';
     }
 }
 
@@ -96,10 +88,10 @@ function renderButton(container: HTMLElement) {
     }
 
     const textSpan = container.querySelector('.bili-cover-text') as HTMLElement;
-    container.onclick = () => downloadAction(container);
+    container.onclick = () => { void downloadAction(container); };
 
     container.onmouseenter = () => {
-        textSpan.innerText = '下载';
+        if (container.dataset.loading !== 'true') textSpan.innerText = '下载';
         if (currentSizeKey === 'off') return;
         const url = getCoverUrl();
         if (url) {
@@ -119,7 +111,7 @@ function renderButton(container: HTMLElement) {
     };
 
     container.onmouseleave = () => {
-        textSpan.innerText = '封面';
+        if (container.dataset.loading !== 'true') textSpan.innerText = '封面';
         if (previewImg) previewImg.style.display = 'none';
     };
 }

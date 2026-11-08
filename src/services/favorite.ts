@@ -1,6 +1,7 @@
 // 统一执行快捷收藏，并通过 DataCenter 和订阅事件同步卡片及播放页状态。
 import { STORAGE_KEYS } from '../constants';
 import { VideoDataCenter } from './DataCenter';
+import { bvToAv } from '../bilibili';
 
 export class FavoriteService {
     private static instance: FavoriteService;
@@ -62,7 +63,9 @@ export class FavoriteService {
     /**
      * 执行收藏操作，成功后先更新对应视频缓存，再通知界面刷新。
      */
-    public async doFavorite(aid: string, bvid: string): Promise<boolean> {
+    public async doFavorite(bvid: string): Promise<boolean> {
+        const aid = bvToAv(bvid);
+        if (!aid || aid === bvid) throw new Error('获取 AID 失败');
         const folderId = await this.getDefaultFolderId();
         if (!folderId) throw new Error('无法获取收藏夹');
 

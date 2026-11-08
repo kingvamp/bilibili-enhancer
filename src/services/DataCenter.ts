@@ -1,11 +1,11 @@
-import { ApiService, VideoRelation, VideoInfo } from './api';
+import { ApiService, VideoRelation, VideoInfo, VideoInfoError } from './api';
 
 /**
- * Video Data Center
- * 
- * 统一管理全站视频数据的缓存与并发请求。
- * 它是过滤器模块和增强模块的共同数据入口。
+ * 统一管理全站视频数据的缓存、在途请求和详情接口风控冷却。
+ * 信息角标、封面预览和充电判断共用同一份详情数据。
  */
+
+const INFO_COOLDOWN_MS = 10 * 60 * 1000;
 
 class DataCenter {
     // 收藏接口只确认收藏状态；未查询到的点赞状态保持未知，避免覆盖已有数据。
@@ -15,6 +15,9 @@ class DataCenter {
     
     private inFlightRelation = new Map<string, Promise<Partial<VideoRelation> | null>>();
     private inFlightInfo = new Map<string, Promise<VideoInfo | null>>();
+    private infoCoolingDown = false;
+    private infoBlockListeners = new Set<() => void>();
+    private infoCooldownEndListeners = new Set<() => void>();
 
     /**
      * 获取视频互动状态 (带缓存与去重)
@@ -26,40 +29,67 @@ class DataCenter {
 
         const promise = ApiService.getVideoRelationRaw(bvid).then(res => {
             // 请求期间可能已完成收藏，已确认的本地更新优先于较早发出的查询结果。
-            const current = this.relationCache.get(bvid);
-            const relation = res ? { ...res, ...current } : current;
-            if (relation) this.setRelation(bvid, relation);
-            this.inFlightRelation.delete(bvid);
-            return relation ?? null;
+            const relation = { ...res, ...this.relationCache.get(bvid) };
+            this.setRelation(bvid, relation);
+            return relation;
         }).catch(error => {
-            this.inFlightRelation.delete(bvid);
             console.warn('[DataCenter] 获取视频互动状态失败:', bvid, error);
             return this.relationCache.get(bvid) ?? null;
-        });
+        }).finally(() => this.inFlightRelation.delete(bvid));
 
         this.inFlightRelation.set(bvid, promise);
         return promise;
     }
 
     /**
-     * 获取视频详细信息 (带缓存与去重)
+     * 获取完整视频详情；风控期间仍可读取已确认缓存，不再发送新请求。
      */
     public async getVideoInfo(bvid: string): Promise<VideoInfo | null> {
         if (this.infoCache.has(bvid)) return this.infoCache.get(bvid)!;
         if (this.inFlightInfo.has(bvid)) return this.inFlightInfo.get(bvid)!;
+        if (this.infoCoolingDown) return null;
 
         const promise = ApiService.getVideoInfoRaw(bvid).then(res => {
-            if (res) this.infoCache.set(bvid, res);
-            this.inFlightInfo.delete(bvid);
+            this.infoCache.set(bvid, res);
             return res;
         }).catch(error => {
+            if (error instanceof VideoInfoError && error.riskControl) this.startInfoCooldown();
             console.warn('[DataCenter] 获取视频详细信息失败:', bvid, error);
-            this.inFlightInfo.delete(bvid);
             return null;
-        });
+        }).finally(() => this.inFlightInfo.delete(bvid));
 
         this.inFlightInfo.set(bvid, promise);
         return promise;
+    }
+
+    /** 详情请求共享冷却状态，扫描器据此停止排队。 */
+    public isInfoCoolingDown(): boolean {
+        return this.infoCoolingDown;
+    }
+
+    /** 订阅首次进入风控冷却，用于展示一次暂停提示。 */
+    public onInfoBlock(callback: () => void) {
+        this.infoBlockListeners.add(callback);
+        return () => this.infoBlockListeners.delete(callback);
+    }
+
+    /** 冷却结束后通知扫描器重新处理尚未确认的卡片。 */
+    public onInfoCooldownEnd(callback: () => void) {
+        this.infoCooldownEndListeners.add(callback);
+        return () => this.infoCooldownEndListeners.delete(callback);
+    }
+
+    /** HTTP 412 或风控 HTML 响应触发一次十分钟冷却。 */
+    private startInfoCooldown() {
+        if (this.infoCoolingDown) return;
+        this.infoCoolingDown = true;
+        console.warn('[DataCenter] 视频详情接口触发风控，暂停请求 10 分钟。');
+        window.setTimeout(() => {
+            this.infoCoolingDown = false;
+            console.log('[DataCenter] 视频详情接口冷却结束。');
+            this.infoCooldownEndListeners.forEach(callback => callback());
+        }, INFO_COOLDOWN_MS);
+        this.infoBlockListeners.forEach(callback => callback());
     }
 
     /**

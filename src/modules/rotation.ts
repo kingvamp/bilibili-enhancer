@@ -23,8 +23,7 @@ function rotateVideo(deg: number): void {
         const { videoWidth, videoHeight } = video;
         if (videoWidth && videoHeight) {
             // 计算缩放比例：始终确保视频能填满容器的短边，避免黑边过多或溢出
-            scale = videoWidth > videoHeight ? (videoHeight / videoWidth) : (videoHeight / videoWidth);
-            if (scale > 1) scale = 1 / scale; // 确保缩放比例正确
+            scale = Math.min(videoWidth, videoHeight) / Math.max(videoWidth, videoHeight);
         }
     }
     

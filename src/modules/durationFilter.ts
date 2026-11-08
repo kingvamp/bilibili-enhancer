@@ -1,3 +1,4 @@
+// 根据原生时长文字应用筛选，由 FilterEngine 的文本及节点变更通知驱动。
 import { Module } from '../types';
 import { STORAGE_KEYS } from '../constants';
 import { SELECTORS } from '../constants/selectors';
@@ -75,18 +76,16 @@ function checkAndApply(card: HTMLElement): void {
                           (settings.max > 0 && seconds > settings.max);
         
         FilterEngine.getInstance().apply(card, 'duration', isFiltered ? settings.mode : 'off');
+    } else {
+        // 节点复用或时长尚未加载时，不能保留上一轮时长的隐藏效果。
+        FilterEngine.getInstance().apply(card, 'duration', 'off');
     }
-}
-
-function updateAll() {
-    FilterEngine.getInstance().reprocess();
 }
 
 export const DurationFilterModule: Module = {
     init: () => {
-        FilterEngine.getInstance().onScan((card) => {
-            checkAndApply(card);
-        });
+        const engine = FilterEngine.getInstance();
+        engine.onScan(checkAndApply);
 
         chrome.storage.sync.get([
             STORAGE_KEYS.DURATION_FILTER_ENABLE,
@@ -99,13 +98,11 @@ export const DurationFilterModule: Module = {
             settings.max = (result[STORAGE_KEYS.DURATION_FILTER_MAX] as number) || 0;
             settings.mode = (result[STORAGE_KEYS.DURATION_FILTER_MODE] as 'hide' | 'dim') || 'hide';
 
-            if (settings.enabled) {
-                FilterEngine.getInstance().start();
-                updateAll();
-            }
+            engine.reprocess();
         });
 
-        chrome.storage.onChanged.addListener((changes) => {
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area !== 'sync') return;
             let changed = false;
             if (changes[STORAGE_KEYS.DURATION_FILTER_ENABLE]) {
                 settings.enabled = changes[STORAGE_KEYS.DURATION_FILTER_ENABLE].newValue as boolean;
@@ -124,10 +121,7 @@ export const DurationFilterModule: Module = {
                 changed = true;
             }
 
-            if (changed) {
-                if (settings.enabled) FilterEngine.getInstance().start();
-                updateAll();
-            }
+            if (changed) engine.reprocess();
         });
     }
 };

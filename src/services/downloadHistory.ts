@@ -8,9 +8,9 @@ export class DownloadHistoryService {
     private history: Set<string> = new Set();
     public loadState: 'loading' | 'ready' | 'error' = 'loading';
     private listeners: Set<(history: Set<string>) => void> = new Set();
+    private refreshRequest: Promise<void> | null = null;
 
     private constructor() {
-        this.loadFromCache();
         // 同步其他页面、下载完成和清空历史的存储变更。
         chrome.storage.onChanged.addListener((changes, area) => {
             if (area !== 'local' || !changes.download_history) return;
@@ -18,6 +18,7 @@ export class DownloadHistoryService {
             this.loadState = 'ready';
             this.notify();
         });
+        this.loadFromCache();
     }
 
     public static getInstance(): DownloadHistoryService {
@@ -30,7 +31,7 @@ export class DownloadHistoryService {
     private loadFromCache() {
         chrome.storage.local.get(['download_history'], (cache) => {
             const error = chrome.runtime.lastError;
-            // 后到达的初始读取不能覆盖已经收到的历史变更。
+            // 后到达的读取不能覆盖已经收到的历史变更。
             if (this.loadState !== 'loading') return;
             if (error) {
                 this.loadState = 'error';
@@ -43,31 +44,31 @@ export class DownloadHistoryService {
         });
     }
 
-    /**
-     * 从本地服务强制刷新下载历史
-     */
-    public async refresh(): Promise<Set<string>> {
-        if (!chrome.runtime?.id) return this.history;
-
-        return new Promise((resolve) => {
-            try {
-                chrome.runtime.sendMessage({ action: 'fetchDownloadHistory' }, res => {
-                    if (res && res.success && Array.isArray(res.data)) {
-                        this.history = new Set(res.data);
-                        this.loadState = 'ready';
-                        this.notify();
-                    } else if (res && res.cachedData) {
-                        this.history = new Set(res.cachedData);
-                        this.loadState = 'ready';
-                        this.notify();
-                    }
-                    resolve(this.history);
-                });
-            } catch (e) {
-                console.warn('[DownloadHistoryService] Context invalidated');
-                resolve(this.history);
-            }
+    /** 合并本页同时发起的同步；已提交的历史统一由存储变更通知。 */
+    public refresh(): Promise<void> {
+        if (this.refreshRequest) return this.refreshRequest;
+        this.refreshRequest = this.requestRefresh().finally(() => {
+            this.refreshRequest = null;
         });
+        return this.refreshRequest;
+    }
+
+    /** 写入相同历史不一定触发存储事件；仅在读取失败后重读本地已提交的数据。 */
+    public retryCacheRead(): void {
+        if (this.loadState !== 'error') return;
+        this.loadState = 'loading';
+        this.loadFromCache();
+    }
+
+    /** 后台确认同步后结束请求，必要时重读此前读取失败的本地记录。 */
+    private async requestRefresh(): Promise<void> {
+        try {
+            const response = await chrome.runtime.sendMessage({ action: 'fetchDownloadHistory' });
+            if (!response?.success) throw new Error(response?.error || '后台未确认下载历史同步成功');
+            this.retryCacheRead();
+        } catch (error) {
+            console.warn('[DownloadHistoryService] 同步下载历史失败，保留现有记录:', error);
+        }
     }
 
     public has(bvid: string): boolean {

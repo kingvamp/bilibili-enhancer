@@ -4,7 +4,7 @@
  */
 import { ChargingService } from './ChargingService';
 import { ChargingUI } from './ChargingUI';
-import { FilterEngine, FilterMode } from '../../services/FilterEngine';
+import { CardIdentity, FilterEngine, FilterMode } from '../../services/FilterEngine';
 
 const MAX_CONCURRENT = 4;
 
@@ -12,6 +12,7 @@ interface PendingCard {
   bvid: string;
   card: HTMLElement;
   queued: boolean;
+  identity: CardIdentity;
 }
 
 export class ChargingScanner {
@@ -20,6 +21,7 @@ export class ChargingScanner {
   private viewportObserver: IntersectionObserver;
   private pendingCards = new WeakMap<HTMLElement, PendingCard>();
   private mode: FilterMode = 'off';
+  private identities = new WeakMap<HTMLElement, CardIdentity>();
 
   constructor(private service: ChargingService, private ui: ChargingUI) {
     // 在订阅同步扫描前建立视口观察器，首批卡片也能正常入队。
@@ -31,7 +33,7 @@ export class ChargingScanner {
         this.viewportObserver.unobserve(card);
         // 同批视口通知可能包含同一卡片多次进入记录，只入队一次。
         if (!pending || pending.queued) return;
-        if (this.service.isCoolingDown()) {
+        if (!FilterEngine.getInstance().isCurrent(card, pending.identity) || this.service.isCoolingDown()) {
           this.pendingCards.delete(card);
           return;
         }
@@ -51,11 +53,20 @@ export class ChargingScanner {
   public start() {
     const engine = FilterEngine.getInstance();
     engine.onScan((card, bvid) => this.processCard(card, bvid));
+    this.service.onCooldownEnd(() => engine.reprocess());
     engine.start();
   }
 
   /** 优先使用卡片文字和已确认缓存，其余卡片等待进入视口。 */
   private processCard(card: HTMLElement, bvid: string | null) {
+    const identity = FilterEngine.getInstance().getIdentity(card);
+    if (this.identities.get(card) !== identity) {
+      // 先移除旧视频的充电角标，避免把插件自己的文字识别成新视频的充电证据。
+      card.querySelectorAll('.gemini-charging-badge').forEach(badge => badge.remove());
+      this.identities.set(card, identity);
+      this.viewportObserver.unobserve(card);
+      this.pendingCards.delete(card);
+    }
     if (card.innerText.includes('充电专属') || (bvid && this.service.isKnownCharging(bvid))) {
       this.applyCharging(card);
       return;
@@ -66,7 +77,7 @@ export class ChargingScanner {
       return;
     }
     if (this.pendingCards.has(card) || this.service.isCoolingDown()) return;
-    this.pendingCards.set(card, { bvid, card, queued: false });
+    this.pendingCards.set(card, { bvid, card, queued: false, identity });
     this.viewportObserver.observe(card);
   }
 
@@ -82,16 +93,21 @@ export class ChargingScanner {
   /** 限制并发，风控期间停止新请求；失败结果不标记为非充电。 */
   private processQueue() {
     if (this.service.isCoolingDown()) {
-      this.queue.forEach(item => this.pendingCards.delete(item.card));
+      this.queue.forEach(item => {
+        if (this.pendingCards.get(item.card) === item) this.pendingCards.delete(item.card);
+      });
       this.queue = [];
       return;
     }
 
     while (this.activeRequests < MAX_CONCURRENT && this.queue.length > 0) {
       const item = this.queue.shift()!;
+      if (this.pendingCards.get(item.card) !== item ||
+          !FilterEngine.getInstance().isCurrent(item.card, item.identity)) continue;
       this.activeRequests++;
       this.service.checkChargingStatus(item.bvid)
         .then(isCharging => {
+          if (!FilterEngine.getInstance().isCurrent(item.card, item.identity)) return;
           if (isCharging) {
             this.applyCharging(item.card);
           } else if (this.service.isKnownSafe(item.bvid)) {
@@ -102,7 +118,8 @@ export class ChargingScanner {
           console.warn('[ChargingScanner] 更新充电视频状态失败:', item.bvid, error);
         })
         .finally(() => {
-          this.pendingCards.delete(item.card);
+          // 同一 DOM 可能已排入新身份的请求，旧 finally 不能删除它。
+          if (this.pendingCards.get(item.card) === item) this.pendingCards.delete(item.card);
           this.activeRequests--;
           this.processQueue();
         });

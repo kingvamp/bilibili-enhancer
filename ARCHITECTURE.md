@@ -5,19 +5,26 @@
 ## 核心服务
 
 ### FilterEngine（src/services/FilterEngine.ts）
-- 统一观察 DOM，向模块分发卡片扫描和页面变化通知。
+- 统一观察节点、时长文字和视频链接变化，向模块分发卡片扫描和页面变化通知；不再每 5 秒重复全页扫描。
+- 通过当前卡片身份隔离复用节点和旧异步结果，身份变化时清除上一视频的筛选效果。
 - 按隐藏、遮罩、透明、关闭的优先级合并各筛选器效果，避免模块相互覆盖。
 - 随内容脚本存活；模块设置变更使用 `reprocess()`，不重建扫描订阅。
 
 ### VideoDataCenter（src/services/DataCenter.ts）
-- 模块直接导出唯一实例，集中缓存视频信息和互动状态，合并同 BV 的在途请求。
+- 模块直接导出唯一实例，集中缓存视频信息和互动状态，合并同 BV 的在途请求；角标、分辨率、封面和充电识别共用一次视频详情。
+- 详情接口的 HTTP 412 或风控 HTML 统一触发十分钟冷却，已确认缓存仍可读取，结束后通过事件恢复处理。
 - 快捷收藏只更新已确认的收藏字段；未知点赞状态不按未点赞处理。
 - 发布已确认互动状态供当前页统计同步，防止较早的查询覆盖本地收藏结果。
 
 ### ApiService / background（src/services/api.ts、src/background.ts）
 - ApiService 负责内容脚本到后台的消息调用和视频信息转换。
 - background 负责 Bilibili 接口、本地下载器历史及封面图片代理。
-- 收藏和充电查询保留其现有服务中的直接请求；不改变接口及认证方式。
+- 快捷收藏保留内容脚本中的直接请求；充电识别统一走后台详情入口，保留登录凭据和风控信号。
+- 下载历史同步与清空在后台按操作顺序提交，同期同步共用请求；界面通过本地存储订阅更新，清空不会自动重新同步。
+
+### DownloadHistoryService（src/services/downloadHistory.ts）
+- 首先读取本地历史，订阅后续存储变更；网络刷新不阻塞角标初始化，失败保留已知记录并报告日志。
+- popup 打开时仅展示本地计数，显式更新或清空各提交一次后台操作。
 
 ### ToolbarManager（src/services/toolbarManager.ts）
 - 管理播放页按钮注册、排序及 DOM 挂载。
@@ -34,7 +41,9 @@
 
 ### 筛选与充电视频
 - DurationFilter 使用卡片时长；InteractionFilter 和 ResolutionFilter 使用统一视频数据中心；最终视觉效果均交给 FilterEngine。
-- ChargingService 负责充电查询、已确认集合、请求合并和风控冷却。
+- 时长筛选仅在 FloatingFilterMenu 中设置，继续使用既有开关、秒数上下限和处理模式存储键；popup 不再保留对应控件、格式转换和绑定。默认关闭，上下限为 0（不限），模式为隐藏。
+- 充电模式仅在 FloatingFilterMenu 中设置；`charging/settings.ts` 统一读取规则，面板选中项、激活提示和实际拦截均默认隐藏，已保存模式优先。
+- ChargingService 只维护充电/非充电已确认集合并发布确认通知，请求合并和风控冷却由 VideoDataCenter 负责。
 - ChargingScanner 接收 FilterEngine 提供的 BV 号，在视口内限流查询；观察器和风控通知只初始化一次，模式切换沿用现有队列。
 - ChargingUI 复用 StyleManager 注入样式，处理充电角标及提示；查询失败保持未知，不标记为已确认非充电。
 
@@ -47,14 +56,17 @@
 ### 当前页视频统计
 - SpaceVideoStats 在投稿视频页排序按钮组后挂载，不依赖可选的“更多筛选”按钮。
 - 从当前列表提取 BV 并去重，包含插件隐藏项，不抓取其他分页；列表替换时清理队列，以条目身份隔离过期异步响应。
-- 统计查询限制为三个视频并发；复用 VideoDataCenter、DownloadHistoryService 和 ChargingService 的已确认数据。
+- 统计查询限制为三个视频并发；订阅 VideoDataCenter、DownloadHistoryService 和 ChargingService 的已确认数据变化，不依赖定时扫描刷新。
 - 保留查询中、部分已确认和无法获取的区别，不把未知结果统计为零。
 
 ### 设置与播放器生命周期
-- FloatingFilterMenu 管理控件与设置，floatingFilterMenuDrag 处理拖动、边界及位置/展开方向保存，保留方向变化时的位置补偿。
+- FloatingFilterMenu 用固定控件表绑定布尔设置，并按控件状态计算激活提示；floatingFilterMenuDrag 处理拖动、边界及位置/展开方向保存，保留方向变化时的位置补偿。
 - HighlightFollowed 的页面变化订阅只注册一次，开关负责高亮状态和样式。
 - Milliseconds 的设置订阅只初始化一次，播放器 DOM 更换时重新挂载元素，移除元素或关闭功能后停止刷新循环。
-- 旋转、截图、封面预览/下载和快捷收藏沿用各自功能模块。
+- 快捷收藏复用 FilterEngine 的页面变化通知；卡片和播放页按钮分别保留目标身份校验，BV 转 AID 统一在收藏服务执行。
+- 封面预览复用共享详情，旧响应不覆盖新浮层；封面下载失败明确提示并统一恢复按钮，不再自动打开标签页。
+- 播放页标题仅按启用项查询数据，关闭时清理样式，异步完成后复核当前视频、标题节点和最新设置。
+- 旋转和截图沿用各自功能模块。
 
 ## 数据流向
 

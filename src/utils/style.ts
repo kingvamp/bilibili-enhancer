@@ -16,17 +16,5 @@ export const StyleManager = {
         style.id = id;
         style.textContent = cssText;
         document.head.appendChild(style);
-    },
-
-    /**
-     * 更新已有样式的内容
-     */
-    update(id: string, cssText: string): void {
-        const style = document.getElementById(id) as HTMLStyleElement;
-        if (style) {
-            style.textContent = cssText;
-        } else {
-            this.inject(id, cssText);
-        }
     }
 };

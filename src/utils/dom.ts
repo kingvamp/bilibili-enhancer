@@ -54,7 +54,7 @@ export function findTitleInCard(card: HTMLElement, bvid?: string): HTMLElement |
             if (hLink.classList.contains('bili-res-badge-parent')) continue;
             if (findCoverInElement(hLink)) continue; 
             
-            if (hLink.innerText.trim() && (hLink.getAttribute('href')?.includes(bvid) || hLink.dataset.targetBvid === bvid)) {
+            if (hLink.innerText.trim() && hLink.getAttribute('href')?.includes(bvid)) {
                 return hLink;
             }
         }

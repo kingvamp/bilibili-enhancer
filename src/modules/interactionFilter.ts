@@ -1,3 +1,4 @@
+// 互动与下载筛选：复用共享卡片身份及数据订阅，不用网络查询替代本地判断。
 import { Module } from '../types';
 import { STORAGE_KEYS } from '../constants';
 import { VideoDataCenter } from '../services/DataCenter';
@@ -20,42 +21,42 @@ const settings: InteractionSettings = {
     filterDownloaded: false
 };
 
+/** 按当前设置计算本地下载状态，必要时再查询点赞与收藏。 */
 function checkAndApply(card: HTMLElement, bvid: string | null) {
-    if (!bvid) return;
-
-    const isAnyEnabled = settings.filterLiked || settings.filterFavorited || settings.filterDownloaded;
-    if (!isAnyEnabled) {
-        FilterEngine.getInstance().apply(card, 'interaction', 'off');
-        return;
-    }
-
+    const engine = FilterEngine.getInstance();
     const history = DownloadHistoryService.getInstance();
-    
-    // 1. 已下载过滤
-    if (settings.filterDownloaded && history.has(bvid)) {
-        FilterEngine.getInstance().apply(card, 'interaction', 'hide');
+    if (!bvid) {
+        engine.apply(card, 'interaction', 'off');
         return;
     }
-
-    // 2. 点赞/收藏过滤
-    VideoDataCenter.getVideoRelation(bvid).then(res => {
-        if (res) {
-            const isFiltered = (settings.filterLiked && res.like) || (settings.filterFavorited && res.fav);
-            FilterEngine.getInstance().apply(card, 'interaction', isFiltered ? 'hide' : 'off');
-        } else {
-            FilterEngine.getInstance().apply(card, 'interaction', 'off');
-        }
+    const identity = engine.getIdentity(card);
+    if (settings.filterDownloaded && history.has(bvid)) {
+        engine.apply(card, 'interaction', 'hide');
+        return;
+    }
+    if (!settings.filterLiked && !settings.filterFavorited) {
+        engine.apply(card, 'interaction', 'off');
+        return;
+    }
+    VideoDataCenter.getVideoRelation(bvid).then(relation => {
+        if (!engine.isCurrent(card, identity)) return;
+        // 请求期间下载历史或开关可能变化，写入时统一按最新状态计算。
+        const hidden = (settings.filterDownloaded && history.has(bvid)) ||
+            (settings.filterLiked && relation?.like) || (settings.filterFavorited && relation?.fav);
+        engine.apply(card, 'interaction', hidden ? 'hide' : 'off');
     });
-}
-
-function updateAll() {
-    FilterEngine.getInstance().reprocess();
 }
 
 export const InteractionFilterModule: Module = {
     init: () => {
-        FilterEngine.getInstance().onScan((card, bvid) => {
-            checkAndApply(card, bvid);
+        const engine = FilterEngine.getInstance();
+        const history = DownloadHistoryService.getInstance();
+        engine.onScan(checkAndApply);
+        history.subscribe(() => {
+            if (settings.filterDownloaded) engine.reprocess();
+        });
+        VideoDataCenter.subscribeRelation(bvid => {
+            if (settings.filterLiked || settings.filterFavorited) engine.reprocess(bvid);
         });
 
         chrome.storage.sync.get([
@@ -67,14 +68,13 @@ export const InteractionFilterModule: Module = {
             settings.filterFavorited = !!result[STORAGE_KEYS.FILTER_FAVORITED];
             settings.filterDownloaded = !!result[STORAGE_KEYS.FILTER_DOWNLOADED];
             
-            if (settings.filterLiked || settings.filterFavorited || settings.filterDownloaded) {
-                DownloadHistoryService.getInstance().refresh().then(() => {
-                    updateAll();
-                });
-            }
+            // 初始缓存可能已读取完成，立即应用；后续同步由存储订阅通知。
+            engine.reprocess();
+            if (settings.filterDownloaded) void history.refresh();
         });
 
-        chrome.storage.onChanged.addListener((changes) => {
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area !== 'sync') return;
             let changed = false;
             if (changes[STORAGE_KEYS.FILTER_LIKED]) {
                 settings.filterLiked = !!changes[STORAGE_KEYS.FILTER_LIKED].newValue;
@@ -86,10 +86,11 @@ export const InteractionFilterModule: Module = {
             }
             if (changes[STORAGE_KEYS.FILTER_DOWNLOADED]) {
                 settings.filterDownloaded = !!changes[STORAGE_KEYS.FILTER_DOWNLOADED].newValue;
+                if (settings.filterDownloaded) void history.refresh();
                 changed = true;
             }
 
-            if (changed) updateAll();
+            if (changed) engine.reprocess();
         });
     }
 };

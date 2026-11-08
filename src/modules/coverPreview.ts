@@ -3,12 +3,13 @@ import { Module } from '../types';
 import { COVER_SIZES, STORAGE_KEYS, DOM_IDS } from '../constants'; // 引入公共常量
 import { SELECTORS } from '../constants/selectors';
 import { extractBvid } from '../utils/dom';
+import { VideoDataCenter } from '../services/DataCenter';
 
 const GAP = 15;
 
 let tooltip: HTMLElement | null = null;
 let img: HTMLImageElement | null = null;
-const coverCache: Record<string, string> = {}; 
+let currentBvid: string | null = null;
 
 // 当前使用的宽高 (默认为 medium)
 let currentWidth = COVER_SIZES.medium;
@@ -39,31 +40,29 @@ function createTooltip() {
     document.body.appendChild(tooltip);
 }
 
-function loadCover(bvid: string) {
-    if (!img || !tooltip) return;
+/** 复用共享详情缓存，旧响应仅能更新仍在预览同一 BV 的同一个浮层。 */
+async function loadCover(bvid: string) {
+    if (!img || !tooltip || currentBvid === bvid) return;
+    currentBvid = bvid;
+    const preview = img;
 
-    // 1. 如果有缓存，直接用
-    if (coverCache[bvid]) {
-        img.src = coverCache[bvid];
-        return;
-    }
-
-    // 2. 显示加载占位图 (灰色背景)
+    // 显示加载占位图 (灰色背景)。
     img.src = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMjAiIGhlaWdodD0iMTgwIj48cmVjdCB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIiBmaWxsPSIjZjJmMmYyIi8+PC9zdmc+';
 
-    // 3. 发送消息给 background.ts 请求数据
-    chrome.runtime.sendMessage({ action: 'fetchCover', bvid: bvid }, (response) => {
-        if (response && response.success && response.data) {
-            const res = response.data;
-            if (res.code === 0 && res.data && res.data.pic) {
-                coverCache[bvid] = res.data.pic;
-                // 只有当 tooltip 还在显示时才更新图片 (防止鼠标移走了图片才加载出来)
-                if (tooltip && tooltip.style.display !== 'none' && img) {
-                    img.src = res.data.pic;
-                }
-            }
-        }
-    });
+    const info = await VideoDataCenter.getVideoInfo(bvid);
+    if (currentBvid !== bvid || img !== preview || !isRunning) return;
+    if (info?.cover) {
+        preview.src = info.cover;
+    } else {
+        console.warn('[CoverPreview] 未获取到视频封面:', bvid);
+        hidePreview();
+    }
+}
+
+/** 隐藏预览并取消当前 BV 身份，防止离开后旧请求更新浮层。 */
+function hidePreview() {
+    currentBvid = null;
+    if (tooltip) tooltip.style.display = 'none';
 }
 
 function updatePosition(e: MouseEvent) {
@@ -93,7 +92,7 @@ function handleMouseOver(e: MouseEvent) {
     const isExcluded = target.closest(SELECTORS.SCANNER.EXCLUDED_AREAS.join(', '));
     const isPreviewBlocked = target.closest(SELECTORS.SCANNER.PREVIEW_BLOCKERS.join(', '));
     if (isExcluded || isPreviewBlocked) {
-        if (tooltip) tooltip.style.display = 'none';
+        hidePreview();
         return;
     }
 
@@ -128,7 +127,7 @@ function handleMouseOver(e: MouseEvent) {
             currentListLeftX = rect.left;
             
             tooltip.style.display = 'block';
-            loadCover(bvid);
+            void loadCover(bvid);
             updatePosition(e);
         }
     }
@@ -145,7 +144,7 @@ const handleMouseOut = (e: MouseEvent) => {
     if (!isRunning || !tooltip) return;
     const item = (e.target as HTMLElement).closest(`${SELECTORS.SCANNER.DATA_KEY_BV}, a`);
     if (item && e.relatedTarget && item.contains(e.relatedTarget as Node)) return;
-    tooltip.style.display = 'none';
+    hidePreview();
 };
 // === 状态应用函数 ===
 function applySettings(value: string) {
@@ -180,11 +179,13 @@ function start() {
 
 function stop() {
     isRunning = false;
+    hidePreview();
     document.removeEventListener('mouseover', handleMouseOver);
     document.removeEventListener('mousemove', handleMouseMove);
     document.removeEventListener('mouseout', handleMouseOut);
     if (tooltip) tooltip.remove();
     tooltip = null;
+    img = null;
 }
 
 export const CoverPreviewModule: Module = {

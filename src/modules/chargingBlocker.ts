@@ -4,20 +4,15 @@
  */
 import { Module } from '../types';
 import { STORAGE_KEYS } from '../constants';
-import { FilterEngine, FilterMode } from '../services/FilterEngine';
+import { FilterEngine } from '../services/FilterEngine';
 import { ChargingService } from './charging/ChargingService';
 import { ChargingUI } from './charging/ChargingUI';
 import { ChargingScanner } from './charging/ChargingScanner';
+import { readChargingMode } from './charging/settings';
 
 const service = ChargingService.getInstance();
 const ui = new ChargingUI();
 const scanner = new ChargingScanner(service, ui);
-
-/** 读取已有配置，保留旧版布尔值对应的隐藏/关闭含义。 */
-function readMode(value: unknown): FilterMode {
-  if (typeof value === 'boolean') return value ? 'hide' : 'off';
-  return (value || 'hide') as FilterMode;
-}
 
 export const ChargingBlockerModule: Module = {
   init: () => {
@@ -27,13 +22,13 @@ export const ChargingBlockerModule: Module = {
     });
 
     chrome.storage.sync.get([STORAGE_KEYS.HIDE_CHARGING], (result) => {
-      scanner.updateMode(readMode(result[STORAGE_KEYS.HIDE_CHARGING]));
+      scanner.updateMode(readChargingMode(result[STORAGE_KEYS.HIDE_CHARGING]));
       scanner.start();
     });
 
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'sync' || !changes[STORAGE_KEYS.HIDE_CHARGING]) return;
-      scanner.updateMode(readMode(changes[STORAGE_KEYS.HIDE_CHARGING].newValue));
+      scanner.updateMode(readChargingMode(changes[STORAGE_KEYS.HIDE_CHARGING].newValue));
       ui.clearVisuals();
       FilterEngine.getInstance().reprocess();
     });

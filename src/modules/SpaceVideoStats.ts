@@ -46,6 +46,10 @@ class SpaceVideoStats {
         engine.onScan(() => this.schedule());
         engine.start();
         this.history.subscribe(() => this.schedule());
+        // 扫描器可能在本轮统计查询结束后才确认状态，无需依赖下一次 DOM 变化。
+        this.charging.subscribe(bvid => {
+            if (this.entries.has(bvid)) this.schedule();
+        });
         VideoDataCenter.subscribeRelation((bvid, relation) => {
             const entry = this.entries.get(bvid);
             if (!entry) return;
