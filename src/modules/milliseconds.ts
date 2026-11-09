@@ -2,6 +2,7 @@
 import { Module } from '../types';
 import { DOM_IDS, STORAGE_KEYS } from '../constants';
 import { FilterEngine } from '../services/FilterEngine';
+import { extensionContext } from '../services/extensionContext';
 
 let msEl: HTMLElement | null = null;
 let frameId: number | null = null;
@@ -9,7 +10,7 @@ let isEnabled = false;
 
 /** 每帧显示当前播放毫秒，元素离开页面后停止刷新。 */
 function update(): void {
-    if (!msEl?.isConnected) {
+    if (!extensionContext.isActive() || !msEl?.isConnected) {
         frameId = null;
         return;
     }
@@ -23,7 +24,7 @@ function update(): void {
 /** 挂载到当前播放器时间旁，并确保只存在一个刷新循环。 */
 function mount(): void {
     if (!isEnabled) return;
-    if (!chrome.runtime?.id) {
+    if (!extensionContext.isActive()) {
         stop();
         return;
     }
@@ -50,6 +51,7 @@ function stop(): void {
 
 /** 应用开关状态，DOM 挂载与设置监听分别管理。 */
 function applyEnabled(enabled: boolean): void {
+    if (!extensionContext.isActive()) return;
     isEnabled = enabled;
     if (isEnabled) mount();
     else stop();
@@ -57,8 +59,16 @@ function applyEnabled(enabled: boolean): void {
 
 export const MillisecondsModule: Module = {
     init: () => {
+        if (!extensionContext.isActive()) return;
+        extensionContext.onInvalidated(stop);
         FilterEngine.getInstance().onMutation(mount);
         chrome.storage.sync.get([STORAGE_KEYS.MS_DISPLAY], (result) => {
+            const error = chrome.runtime.lastError;
+            if (error) {
+                if (!extensionContext.isInvalidationError(error)) console.error('[Milliseconds] 读取设置失败:', error.message);
+                return;
+            }
+            if (!extensionContext.isActive()) return;
             applyEnabled((result[STORAGE_KEYS.MS_DISPLAY] as boolean | undefined) ?? true);
         });
         chrome.storage.onChanged.addListener((changes, area) => {

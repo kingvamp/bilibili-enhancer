@@ -2,6 +2,7 @@
  * 悬浮筛选菜单拖动与定位；由 FloatingFilterMenu 调用，配合 floatingFilterMenu.css。
  */
 import { STORAGE_KEYS } from '../constants';
+import { extensionContext, saveExtensionSettings } from '../services/extensionContext';
 
 const ALIGNMENTS = ['gemini-align-left', 'gemini-align-right', 'gemini-align-center'];
 const CONTROLS = 'input, select, button, label, .gemini-duration-controls, .gemini-checkbox-group, .gemini-segmented, #gemini-filter-reset, #gemini-filter-close';
@@ -23,6 +24,7 @@ export function setAlignmentClass(container: HTMLElement, alignment: string) {
 
 /** 共用鼠标拖动入口，面板控件保留自身交互。 */
 export function bindFilterMenuDrag(container: HTMLElement, toggle: HTMLElement, panel: HTMLElement) {
+    if (!extensionContext.isActive()) return;
     let startX = 0;
     let startY = 0;
     let originX = 0;
@@ -34,23 +36,22 @@ export function bindFilterMenuDrag(container: HTMLElement, toggle: HTMLElement, 
 
     /** 保存位置与展开方向，避免恢复时重新推导方向导致面板跳位。 */
     const savePosition = () => {
+        if (!extensionContext.isActive()) return;
         const rect = container.getBoundingClientRect();
         const pctX = rect.left / window.innerWidth * 100;
         const pctY = rect.top / window.innerHeight * 100;
         container.style.left = `${pctX}%`;
         container.style.top = `${pctY}%`;
-        chrome.storage.sync.set({
+        void saveExtensionSettings({
             [STORAGE_KEYS.FILTER_PANEL_X]: pctX,
             [STORAGE_KEYS.FILTER_PANEL_Y]: pctY,
             [STORAGE_KEYS.FILTER_PANEL_ALIGNMENT]: ALIGNMENTS.find(value => container.classList.contains(value))
-        }, () => {
-            if (chrome.runtime.lastError) console.error('保存筛选浮窗位置失败：', chrome.runtime.lastError.message);
         });
     };
 
     /** 在可见矩形范围内平移；窗口小于面板时保留面板左上角可访问。 */
     const onMove = (event: MouseEvent) => {
-        if (!dragging) return;
+        if (!extensionContext.isActive() || !dragging) return;
         const dx = event.clientX - startX;
         const dy = event.clientY - startY;
         if (!moved && Math.hypot(dx, dy) <= 5) return;
@@ -64,7 +65,7 @@ export function bindFilterMenuDrag(container: HTMLElement, toggle: HTMLElement, 
 
     /** 收尾时先补偿对齐变更引起的偏移，再保存，整个过程关闭过渡动画。 */
     const finish = (allowClick: boolean) => {
-        if (!dragging) return;
+        if (!extensionContext.isActive() || !dragging) return;
         dragging = false;
         document.removeEventListener('mousemove', onMove);
         document.removeEventListener('mouseup', onUp);
@@ -82,7 +83,7 @@ export function bindFilterMenuDrag(container: HTMLElement, toggle: HTMLElement, 
         } else if (fromToggle && allowClick) {
             panel.classList.add('active');
             toggle.classList.add('hidden');
-            chrome.storage.sync.set({ [STORAGE_KEYS.FILTER_PANEL_EXPANDED]: true });
+            void saveExtensionSettings({ [STORAGE_KEYS.FILTER_PANEL_EXPANDED]: true });
         }
         // 先提交无动画的位置，随后恢复常规展开/收起动画。
         container.getBoundingClientRect();
@@ -96,7 +97,7 @@ export function bindFilterMenuDrag(container: HTMLElement, toggle: HTMLElement, 
 
     /** 排除控件区域后记录可见面板相对于定位容器的真实边界。 */
     const onDown = (event: MouseEvent) => {
-        if (event.button !== 0 || dragging) return;
+        if (!extensionContext.isActive() || event.button !== 0 || dragging) return;
         fromToggle = event.currentTarget === toggle;
         if (!fromToggle && event.target instanceof Element && event.target.closest(CONTROLS)) return;
         container.classList.add('gemini-dragging');
@@ -109,12 +110,16 @@ export function bindFilterMenuDrag(container: HTMLElement, toggle: HTMLElement, 
         startY = event.clientY;
         moved = false;
         dragging = true;
-        document.addEventListener('mousemove', onMove);
-        document.addEventListener('mouseup', onUp);
-        window.addEventListener('blur', onBlur);
+        document.addEventListener('mousemove', onMove, { signal: extensionContext.signal });
+        document.addEventListener('mouseup', onUp, { signal: extensionContext.signal });
+        window.addEventListener('blur', onBlur, { signal: extensionContext.signal });
         event.preventDefault();
     };
 
-    toggle.addEventListener('mousedown', onDown);
-    panel.addEventListener('mousedown', onDown);
+    toggle.addEventListener('mousedown', onDown, { signal: extensionContext.signal });
+    panel.addEventListener('mousedown', onDown, { signal: extensionContext.signal });
+    extensionContext.onInvalidated(() => {
+        dragging = false;
+        container.classList.remove('gemini-dragging');
+    });
 }

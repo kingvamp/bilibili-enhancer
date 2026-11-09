@@ -1,5 +1,6 @@
 // 供 PageScanner 和状态订阅调度卡片渲染，下载即时显示，网络查询限制并发。
 import { CardIdentity, FilterEngine } from '../../services/FilterEngine';
+import { extensionContext } from '../../services/extensionContext';
 import { renderDownloadedBadge, renderStatusBadge, renderInfoBadges, isCurrentTarget } from './badges';
 import { ThumbnailSettings, ThumbnailTarget } from './types';
 import { findTitleInCard, findClosestVideoCard, findCoverInElement, ensureLayeredContext, addMarker } from '../../utils/dom';
@@ -16,12 +17,15 @@ export class ThumbnailRenderer {
     private maxConcurrency = 3;
     private activeTasks = 0;
 
-    constructor(private settings: ThumbnailSettings) {}
+    constructor(private settings: ThumbnailSettings) {
+        extensionContext.onInvalidated(() => { this.queue = []; });
+    }
 
     /**
      * 将元素加入渲染队列
      */
     public enqueue(element: HTMLElement, bvid: string) {
+        if (!extensionContext.isActive()) return;
         const identity = FilterEngine.getInstance().getIdentity(element);
         if (identity.bvid !== bvid) return;
         // 同一节点的新身份替换尚未开始的旧任务；已开始任务在写入前检查身份。
@@ -43,6 +47,7 @@ export class ThumbnailRenderer {
 
     /** 重新渲染已扫描的视频封面，响应设置和下载历史变化。 */
     public refreshAll() {
+        if (!extensionContext.isActive()) return;
         const processed = document.querySelectorAll('[data-bili-enhanced-processed="true"]');
         processed.forEach(el => {
             const element = el as HTMLElement;
@@ -53,6 +58,7 @@ export class ThumbnailRenderer {
 
     /** 刷新指定视频的所有已扫描卡片，复用现有角标样式和标题状态优先级。 */
     public refreshVideo(bvid: string) {
+        if (!extensionContext.isActive()) return;
         const processed = document.querySelectorAll<HTMLElement>('[data-bili-enhanced-processed="true"]');
         processed.forEach(element => {
             if (FilterEngine.getInstance().getIdentity(element).bvid === bvid) this.enqueue(element, bvid);
@@ -61,7 +67,7 @@ export class ThumbnailRenderer {
 
     /** 按固定并发数取出任务，每个任务结束后继续消费队列。 */
     private startProcessing() {
-        while (this.activeTasks < this.maxConcurrency && this.queue.length > 0) {
+        while (extensionContext.isActive() && this.activeTasks < this.maxConcurrency && this.queue.length > 0) {
             const task = this.queue.shift()!;
             this.activeTasks++;
             this.processTask(task).finally(() => {
@@ -83,7 +89,9 @@ export class ThumbnailRenderer {
             try {
                 await renderStatusBadge(target, this.settings);
             } catch (error) {
-                console.error('[ThumbnailRenderer] 渲染互动角标失败:', error);
+                if (!extensionContext.isInvalidationError(error)) {
+                    console.error('[ThumbnailRenderer] 渲染互动角标失败:', error);
+                }
             }
         }
 
@@ -92,7 +100,9 @@ export class ThumbnailRenderer {
             try {
                 await renderInfoBadges(target, this.settings);
             } catch (error) {
-                console.error('[ThumbnailRenderer] 渲染视频信息角标失败:', error);
+                if (!extensionContext.isInvalidationError(error)) {
+                    console.error('[ThumbnailRenderer] 渲染视频信息角标失败:', error);
+                }
             }
         }
         if (isCurrentTarget(target)) addMarker(target.container);

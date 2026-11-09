@@ -1,7 +1,9 @@
+// 管理播放器截图和快捷键；上下文失效后停止新操作并丢弃旧截图回调。
 import { Module } from '../types';
 import { showToast } from '../utils/toast';
 import { DOM_IDS } from '../constants';
 import { ICONS } from '../constants/icons';
+import { extensionContext } from '../services/extensionContext';
 
 
 // 数字补零辅助函数
@@ -11,6 +13,7 @@ function pad(n: number): string { return n.toString().padStart(2, '0'); }
  * 执行截图操作
  */
 function capture(): void {
+    if (!extensionContext.isActive()) return;
     const video = document.querySelector('video') as HTMLVideoElement | null;
     if (!video) {
         showToast('❌ 未找到视频');
@@ -49,6 +52,7 @@ function capture(): void {
 
         // 导出图片并下载
         canvas.toBlob(blob => {
+            if (!extensionContext.isActive()) return;
             if (!blob) {
                 showToast('❌ 截图空白(可能受DRM保护)');
                 return;
@@ -63,6 +67,7 @@ function capture(): void {
             showToast(`📸 已保存: ${filename}`);
         }, 'image/png');
     } catch (e) {
+        if (extensionContext.isInvalidationError(e)) return;
         console.error(e);
         showToast('❌ 截图失败(跨域限制)');
     }
@@ -71,8 +76,9 @@ function capture(): void {
 // 绑定全局快捷键（只绑定一次）
 let isKeyBound = false;
 function bindKey() {
-    if (isKeyBound) return;
+    if (isKeyBound || !extensionContext.isActive()) return;
     document.addEventListener('keydown', (e: KeyboardEvent) => {
+        if (!extensionContext.isActive()) return;
         const target = e.target as HTMLElement;
         // 避免在输入框中触发
         if (['INPUT', 'TEXTAREA'].includes(target.tagName) || target.isContentEditable) return;
@@ -81,7 +87,7 @@ function bindKey() {
             e.preventDefault();
             capture();
         }
-    });
+    }, { signal: extensionContext.signal });
     isKeyBound = true;
 }
 
@@ -90,7 +96,7 @@ const HOTKEY = { key: 'S', shift: true };
 
 export const ScreenshotModule: Module = {
     init: (container?: HTMLElement) => {
-        if (!container) return;
+        if (!container || !extensionContext.isActive()) return;
         bindKey(); // 确保快捷键生效
 
         if (document.getElementById(DOM_IDS.SCREENSHOT_BTN)) return;
@@ -102,7 +108,7 @@ export const ScreenshotModule: Module = {
         btn.style.cssText = 'margin-right: 10px; cursor: pointer;';
         btn.innerHTML = ICONS.CAMERA;
         btn.title = `截图 (Shift+S)`;
-        btn.onclick = capture;
+        btn.addEventListener('click', capture, { signal: extensionContext.signal });
         
         container.insertBefore(btn, container.firstChild);
     }

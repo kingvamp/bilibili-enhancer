@@ -18,10 +18,11 @@ import { SpaceVideoStatsModule } from './modules/SpaceVideoStats';
 import { FilterEngine } from './services/FilterEngine';
 import { ToolbarManager } from './services/toolbarManager';
 import { SELECTORS } from './constants/selectors';
+import { extensionContext } from './services/extensionContext';
 
 /** 统一启动全局模块，所有原生 DOM 写入均位于站点首次挂载之后。 */
 function initializeEnhancements(): void {
-    if (!chrome.runtime?.id) return;
+    if (!extensionContext.isActive()) return;
 
     // 封面预览不依赖播放器，其他全局模块继续按既有顺序启动。
     CoverPreviewModule.init();
@@ -38,12 +39,13 @@ function initializeEnhancements(): void {
     MillisecondsModule.init();
 
     // 保留工具栏的既有延后启动，先注册按钮，避免首次刷新时遗漏按钮。
-    setTimeout(() => {
-        if (!chrome.runtime?.id) return;
+    const toolbarTimer = window.setTimeout(() => {
+        if (!extensionContext.isActive()) return;
         CoverDownloadModule.init();
         VideoDownloadModule.init();
         ToolbarManager.getInstance().startObserver();
     }, 2000);
+    extensionContext.onInvalidated(() => window.clearTimeout(toolbarTimer));
 
     // 通过 FilterEngine 的统一 Observer 监听 DOM 变化，因为 B 站是单页应用(SPA)，播放器可能是后加载出来的
     FilterEngine.getInstance().onMutation(checkPlayer);
@@ -53,7 +55,7 @@ function initializeEnhancements(): void {
 
 /** 仅在原生控制栏存在时挂载播放器工具，后续节点替换复用同一入口。 */
 function checkPlayer(): void {
-    if (!chrome.runtime?.id) return;
+    if (!extensionContext.isActive()) return;
     const controls = document.querySelector('.bpx-player-control-bottom-right') ||
         document.querySelector('.bilibili-player-video-control-bottom-right');
     if (!(controls instanceof HTMLElement)) return;
@@ -69,6 +71,7 @@ function checkPlayer(): void {
 
 /** 等待服务端根节点完成接管；没有待接管标记的页面直接启动。 */
 function initializeWhenPageReady(): void {
+    if (!extensionContext.isActive()) return;
     const { ROOT, SSR_ATTRIBUTE } = SELECTORS.PAGE_LIFECYCLE;
     const isPending = () => document.querySelector(ROOT)?.hasAttribute(SSR_ATTRIBUTE) === true;
     if (!isPending()) {
@@ -78,11 +81,12 @@ function initializeWhenPageReady(): void {
 
     console.info('[Bilibili Enhancer] 等待 B 站完成服务端页面挂载后启动增强功能。');
     const observer = new MutationObserver(() => {
-        if (isPending()) return;
+        if (!extensionContext.isActive() || isPending()) return;
         observer.disconnect();
         // Vue 在同步挂载过程中移除标记；观察通知在该调用栈结束后派发。
         initializeEnhancements();
     });
+    extensionContext.onInvalidated(() => observer.disconnect());
     // 同时覆盖原根移除标记和根节点被替换，不以固定等待时间推测就绪。
     observer.observe(document.documentElement, {
         childList: true,

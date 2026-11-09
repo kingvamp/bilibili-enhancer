@@ -3,6 +3,7 @@ import { Module } from '../types';
 import { STORAGE_KEYS } from '../constants';
 import { SELECTORS } from '../constants/selectors';
 import { FilterEngine } from '../services/FilterEngine';
+import { extensionContext } from '../services/extensionContext';
 
 /**
  * Bilibili Video Duration Filter (Refactored to use FilterEngine)
@@ -84,6 +85,7 @@ function checkAndApply(card: HTMLElement): void {
 
 export const DurationFilterModule: Module = {
     init: () => {
+        if (!extensionContext.isActive()) return;
         const engine = FilterEngine.getInstance();
         engine.onScan(checkAndApply);
 
@@ -93,6 +95,12 @@ export const DurationFilterModule: Module = {
             STORAGE_KEYS.DURATION_FILTER_MAX,
             STORAGE_KEYS.DURATION_FILTER_MODE
         ], (result) => {
+            const error = chrome.runtime.lastError;
+            if (!extensionContext.isActive() || (error && extensionContext.isInvalidationError(error))) return;
+            if (error) {
+                console.error('[durationFilter] 读取时长筛选设置失败:', error.message);
+                return;
+            }
             settings.enabled = !!result[STORAGE_KEYS.DURATION_FILTER_ENABLE];
             settings.min = (result[STORAGE_KEYS.DURATION_FILTER_MIN] as number) || 0;
             settings.max = (result[STORAGE_KEYS.DURATION_FILTER_MAX] as number) || 0;
@@ -102,6 +110,7 @@ export const DurationFilterModule: Module = {
         });
 
         chrome.storage.onChanged.addListener((changes, area) => {
+            if (!extensionContext.isActive()) return;
             if (area !== 'sync') return;
             let changed = false;
             if (changes[STORAGE_KEYS.DURATION_FILTER_ENABLE]) {

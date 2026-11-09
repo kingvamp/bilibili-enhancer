@@ -4,6 +4,7 @@ import { VideoDataCenter } from '../../services/DataCenter';
 import { SELECTORS } from '../../constants/selectors';
 import { extractBvid } from '../../utils/dom';
 import { ThumbnailSettings } from './types';
+import { extensionContext } from '../../services/extensionContext';
 
 const TITLE_SELECTOR = SELECTORS.PLAY_PAGE.MAIN_VIDEO_TITLE.join(', ');
 const HIGHLIGHT_CLASSES = ['bili-title-favorited', 'bili-title-downloaded', 'bili-title-liked'];
@@ -16,6 +17,7 @@ export class TitleBadgeManager {
 
     /** 按下载、收藏、点赞顺序更新；停用设置或切换目标时立即清除旧高亮。 */
     public async check() {
+        if (!extensionContext.isActive()) return;
         this.target = null;
         const title = document.querySelector<HTMLElement>(TITLE_SELECTOR);
         if (!title) return;
@@ -29,7 +31,7 @@ export class TitleBadgeManager {
         this.target = target;
         const relation = this.settings.enableStatus ? await VideoDataCenter.getVideoRelation(bvid) : null;
         // 新检查、路由变化或标题节点替换都会使当前结果过期。
-        if (this.target !== target || location.href !== target.url ||
+        if (!extensionContext.isActive() || this.target !== target || location.href !== target.url ||
             document.querySelector(TITLE_SELECTOR) !== target.title) return;
 
         // 请求期间下载记录与设置都可能改变，只使用检查完成时的值。

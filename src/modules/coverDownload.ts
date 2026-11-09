@@ -5,6 +5,7 @@ import { showToast } from '../utils/toast';
 import { ToolbarManager } from '../services/toolbarManager';
 import { ICONS } from '../constants/icons';
 import { ApiService } from '../services/api';
+import { extensionContext } from '../services/extensionContext';
 
 
 function getCoverUrl(): string | null {
@@ -27,9 +28,9 @@ function sanitizeFileName(name: string): string {
     return name.replace(/[\\/:*?"<>|]/g, '_').trim();
 }
 
-/** 下载点击时的封面，所有结束路径统一恢复按钮，不另开页面。 */
+/** 下载点击时的封面，有效上下文内统一恢复按钮，失效响应不再触发下载。 */
 async function downloadAction(container: HTMLElement) {
-    if (container.dataset.loading === 'true') return;
+    if (!extensionContext.isActive() || container.dataset.loading === 'true') return;
     container.dataset.loading = 'true';
     const textSpan = container.querySelector<HTMLElement>('.bili-cover-text');
     if (textSpan) textSpan.innerText = '下载中...';
@@ -42,6 +43,7 @@ async function downloadAction(container: HTMLElement) {
         const titleText = (titleElement instanceof HTMLElement ? titleElement.innerText : titleElement) || 'cover';
         const fileName = sanitizeFileName(`${titleText} [${getBvId()}]`) + '.jpg';
         const imageData = await ApiService.fetchImageData(coverUrl);
+        if (!extensionContext.isActive()) return;
         link = document.createElement('a');
         link.href = imageData;
         link.download = fileName;
@@ -49,12 +51,15 @@ async function downloadAction(container: HTMLElement) {
         link.click();
         showToast('✅ 封面已下载');
     } catch (error) {
+        if (extensionContext.isInvalidationError(error)) return;
         console.error('[CoverDownload] 封面下载失败:', error);
         showToast(`❌ 封面下载失败: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
         link?.remove();
-        delete container.dataset.loading;
-        if (textSpan) textSpan.innerText = '封面';
+        if (extensionContext.isActive()) {
+            delete container.dataset.loading;
+            if (textSpan) textSpan.innerText = '封面';
+        }
     }
 }
 
@@ -68,6 +73,7 @@ function getCurrentWidthStyle(): string {
 let currentSizeKey = 'medium';
 
 function renderButton(container: HTMLElement) {
+    if (!extensionContext.isActive()) return;
     if (container.dataset.rendered === 'true') return;
     container.dataset.rendered = 'true';
 
@@ -88,9 +94,10 @@ function renderButton(container: HTMLElement) {
     }
 
     const textSpan = container.querySelector('.bili-cover-text') as HTMLElement;
-    container.onclick = () => { void downloadAction(container); };
+    container.addEventListener('click', () => { void downloadAction(container); }, { signal: extensionContext.signal });
 
-    container.onmouseenter = () => {
+    container.addEventListener('mouseenter', () => {
+        if (!extensionContext.isActive()) return;
         if (container.dataset.loading !== 'true') textSpan.innerText = '下载';
         if (currentSizeKey === 'off') return;
         const url = getCoverUrl();
@@ -108,21 +115,31 @@ function renderButton(container: HTMLElement) {
             previewImg.style.bottom = `${window.innerHeight - rect.top + 8}px`; // 按钮上方 8px
             previewImg.style.display = 'block';
         }
-    };
+    }, { signal: extensionContext.signal });
 
-    container.onmouseleave = () => {
+    container.addEventListener('mouseleave', () => {
+        if (!extensionContext.isActive()) return;
         if (container.dataset.loading !== 'true') textSpan.innerText = '封面';
         if (previewImg) previewImg.style.display = 'none';
-    };
+    }, { signal: extensionContext.signal });
 }
 
 export const CoverDownloadModule: Module = {
     init: () => {
+        if (!extensionContext.isActive()) return;
+        extensionContext.onInvalidated(() => document.getElementById(DOM_IDS.COVER_PREVIEW_IMG)?.remove());
         chrome.storage.sync.get([STORAGE_KEYS.COVER_SIZE], (result) => {
+            const error = chrome.runtime.lastError;
+            if (error) {
+                if (!extensionContext.isInvalidationError(error)) console.error('[CoverDownload] 读取设置失败:', error.message);
+                return;
+            }
+            if (!extensionContext.isActive()) return;
             currentSizeKey = (result[STORAGE_KEYS.COVER_SIZE] || 'medium') as string;
         });
 
         chrome.storage.onChanged.addListener((changes) => {
+            if (!extensionContext.isActive()) return;
             if (changes[STORAGE_KEYS.COVER_SIZE]) {
                 currentSizeKey = changes[STORAGE_KEYS.COVER_SIZE].newValue as string;
             }

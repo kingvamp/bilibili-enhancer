@@ -3,6 +3,8 @@
  * 负责与本地下载器服务同步历史记录，并提供查询接口
  */
 
+import { extensionContext, sendExtensionMessage } from './extensionContext';
+
 export class DownloadHistoryService {
     private static instance: DownloadHistoryService;
     private history: Set<string> = new Set();
@@ -11,14 +13,17 @@ export class DownloadHistoryService {
     private refreshRequest: Promise<void> | null = null;
 
     private constructor() {
+        extensionContext.onInvalidated(() => this.listeners.clear());
+        if (!extensionContext.isActive()) return;
         // 同步其他页面、下载完成和清空历史的存储变更。
         chrome.storage.onChanged.addListener((changes, area) => {
+            if (!extensionContext.isActive()) return;
             if (area !== 'local' || !changes.download_history) return;
             this.history = new Set(changes.download_history.newValue as string[] | undefined);
             this.loadState = 'ready';
             this.notify();
         });
-        this.loadFromCache();
+        void this.loadFromCache();
     }
 
     public static getInstance(): DownloadHistoryService {
@@ -28,24 +33,25 @@ export class DownloadHistoryService {
         return DownloadHistoryService.instance;
     }
 
-    private loadFromCache() {
-        chrome.storage.local.get(['download_history'], (cache) => {
-            const error = chrome.runtime.lastError;
-            // 后到达的读取不能覆盖已经收到的历史变更。
-            if (this.loadState !== 'loading') return;
-            if (error) {
-                this.loadState = 'error';
-                console.warn('[DownloadHistoryService] 读取下载历史失败:', error.message);
-            } else {
-                this.history = new Set(Array.isArray(cache.download_history) ? cache.download_history : []);
-                this.loadState = 'ready';
-            }
-            this.notify();
-        });
+    /** 读取期间失效则丢弃结果，较晚读取也不能覆盖已收到的存储通知。 */
+    private async loadFromCache(): Promise<void> {
+        try {
+            extensionContext.assertActive();
+            const cache = await chrome.storage.local.get(['download_history']);
+            if (!extensionContext.isActive() || this.loadState !== 'loading') return;
+            this.history = new Set(Array.isArray(cache.download_history) ? cache.download_history : []);
+            this.loadState = 'ready';
+        } catch (error) {
+            if (extensionContext.isInvalidationError(error) || this.loadState !== 'loading') return;
+            this.loadState = 'error';
+            console.warn('[DownloadHistoryService] 读取下载历史失败:', error);
+        }
+        this.notify();
     }
 
     /** 合并本页同时发起的同步；已提交的历史统一由存储变更通知。 */
     public refresh(): Promise<void> {
+        if (!extensionContext.isActive()) return Promise.resolve();
         if (this.refreshRequest) return this.refreshRequest;
         this.refreshRequest = this.requestRefresh().finally(() => {
             this.refreshRequest = null;
@@ -55,18 +61,19 @@ export class DownloadHistoryService {
 
     /** 写入相同历史不一定触发存储事件；仅在读取失败后重读本地已提交的数据。 */
     public retryCacheRead(): void {
-        if (this.loadState !== 'error') return;
+        if (!extensionContext.isActive() || this.loadState !== 'error') return;
         this.loadState = 'loading';
-        this.loadFromCache();
+        void this.loadFromCache();
     }
 
     /** 后台确认同步后结束请求，必要时重读此前读取失败的本地记录。 */
     private async requestRefresh(): Promise<void> {
         try {
-            const response = await chrome.runtime.sendMessage({ action: 'fetchDownloadHistory' });
+            const response = await sendExtensionMessage<{ success: boolean; error?: string }>({ action: 'fetchDownloadHistory' });
             if (!response?.success) throw new Error(response?.error || '后台未确认下载历史同步成功');
             this.retryCacheRead();
         } catch (error) {
+            if (extensionContext.isInvalidationError(error)) return;
             console.warn('[DownloadHistoryService] 同步下载历史失败，保留现有记录:', error);
         }
     }
@@ -76,11 +83,13 @@ export class DownloadHistoryService {
     }
 
     public subscribe(callback: (history: Set<string>) => void) {
+        if (!extensionContext.isActive()) return () => {};
         this.listeners.add(callback);
         return () => this.listeners.delete(callback);
     }
 
     private notify() {
+        if (!extensionContext.isActive()) return;
         this.listeners.forEach(cb => cb(this.history));
     }
 }

@@ -1,4 +1,6 @@
+// 播放页下载指令入口；上下文失效后停止旧按钮及未完成提示。
 import { Module } from '../types';
+import { extensionContext } from '../services/extensionContext';
 import { showToast } from '../utils/toast';
 import { DOM_IDS } from '../constants';
 import { ToolbarManager } from '../services/toolbarManager';
@@ -26,6 +28,7 @@ function getCurrentState(): VideoState {
 }
 
 async function startDownload() {
+    if (!extensionContext.isActive()) return;
     const state = getCurrentState();
     if (!state.bvid) {
         showToast('❌ 无法获取BV号，请检查视频页面URL');
@@ -36,13 +39,16 @@ async function startDownload() {
         const videoUrl = `https://www.bilibili.com/video/${state.bvid}/?p=${state.p}`;
         const specialCommand = `Enhancer_Download||${videoUrl}`;
         await navigator.clipboard.writeText(specialCommand);
+        if (!extensionContext.isActive()) return;
         showToast('✅ 指令已复制到剪贴板');
     } catch (err: any) {
+        if (extensionContext.isInvalidationError(err)) return;
         showToast(`❌ 操作出错: ${err.message || err.toString()}`);
     }
 }
 
 function renderButton(container: HTMLElement) {
+    if (!extensionContext.isActive()) return;
     if (!isEnabled) {
         container.style.display = 'none';
         return;
@@ -53,16 +59,24 @@ function renderButton(container: HTMLElement) {
     container.dataset.rendered = 'true';
 
     container.innerHTML = `${ICONS.DOWNLOAD}<span style="padding-top: 1px;">下载</span>`;
-    container.onclick = startDownload;
+    container.addEventListener('click', startDownload, { signal: extensionContext.signal });
 }
 
 export const VideoDownloadModule: Module = {
     init: () => {
+        if (!extensionContext.isActive()) return;
         chrome.storage.sync.get(['enable_download_video'], (result) => {
+            const error = chrome.runtime.lastError;
+            if (error) {
+                if (!extensionContext.isInvalidationError(error)) console.error('[VideoDownload] 读取设置失败:', error.message);
+                return;
+            }
+            if (!extensionContext.isActive()) return;
             isEnabled = (result['enable_download_video'] !== undefined ? result['enable_download_video'] : false) as boolean;
         });
 
         chrome.storage.onChanged.addListener((changes) => {
+            if (!extensionContext.isActive()) return;
             if (changes['enable_download_video']) {
                 isEnabled = changes['enable_download_video'].newValue as boolean;
                 ToolbarManager.getInstance().refresh();

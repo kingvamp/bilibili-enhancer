@@ -4,6 +4,7 @@ import { COVER_SIZES, STORAGE_KEYS, DOM_IDS } from '../constants'; // 引入公�
 import { SELECTORS } from '../constants/selectors';
 import { extractBvid } from '../utils/dom';
 import { VideoDataCenter } from '../services/DataCenter';
+import { extensionContext } from '../services/extensionContext';
 
 const GAP = 15;
 
@@ -42,7 +43,7 @@ function createTooltip() {
 
 /** 复用共享详情缓存，旧响应仅能更新仍在预览同一 BV 的同一个浮层。 */
 async function loadCover(bvid: string) {
-    if (!img || !tooltip || currentBvid === bvid) return;
+    if (!extensionContext.isActive() || !img || !tooltip || currentBvid === bvid) return;
     currentBvid = bvid;
     const preview = img;
 
@@ -50,7 +51,7 @@ async function loadCover(bvid: string) {
     img.src = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMjAiIGhlaWdodD0iMTgwIj48cmVjdCB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIiBmaWxsPSIjZjJmMmYyIi8+PC9zdmc+';
 
     const info = await VideoDataCenter.getVideoInfo(bvid);
-    if (currentBvid !== bvid || img !== preview || !isRunning) return;
+    if (!extensionContext.isActive() || currentBvid !== bvid || img !== preview || !isRunning) return;
     if (info?.cover) {
         preview.src = info.cover;
     } else {
@@ -85,7 +86,7 @@ function updatePosition(e: MouseEvent) {
 // === 事件监听器 ===
 // 响应可预览入口的悬停，移入屏蔽区域时清理已有预览。
 function handleMouseOver(e: MouseEvent) {
-    if (!isRunning) return;
+    if (!extensionContext.isActive() || !isRunning) return;
     
     const target = e.target as HTMLElement;
     // 屏蔽播放页主标题、已有大封面的区域，以及全局导航排除区。
@@ -134,20 +135,21 @@ function handleMouseOver(e: MouseEvent) {
 }
 
 const handleMouseMove = (e: MouseEvent) => {
-    if (!isRunning) return;
+    if (!extensionContext.isActive() || !isRunning) return;
     if (tooltip && tooltip.style.display === 'block') {
         updatePosition(e);
     }
 };
 
 const handleMouseOut = (e: MouseEvent) => {
-    if (!isRunning || !tooltip) return;
+    if (!extensionContext.isActive() || !isRunning || !tooltip) return;
     const item = (e.target as HTMLElement).closest(`${SELECTORS.SCANNER.DATA_KEY_BV}, a`);
     if (item && e.relatedTarget && item.contains(e.relatedTarget as Node)) return;
     hidePreview();
 };
 // === 状态应用函数 ===
 function applySettings(value: string) {
+    if (!extensionContext.isActive()) return;
     // 1. 如果是 "off"，直接停止
     if (value === 'off') {
         stop();
@@ -170,7 +172,7 @@ function applySettings(value: string) {
 }
 // === 模块控制 ===
 function start() {
-    if (isRunning) return;
+    if (!extensionContext.isActive() || isRunning) return;
     isRunning = true;
     document.addEventListener('mouseover', handleMouseOver);
     document.addEventListener('mousemove', handleMouseMove);
@@ -190,8 +192,16 @@ function stop() {
 
 export const CoverPreviewModule: Module = {
     init: () => {
+        if (!extensionContext.isActive()) return;
+        extensionContext.onInvalidated(stop);
         // 使用常量文件里的 KEY
         chrome.storage.sync.get([STORAGE_KEYS.COVER_SIZE], (result) => {
+            const error = chrome.runtime.lastError;
+            if (error) {
+                if (!extensionContext.isInvalidationError(error)) console.error('[CoverPreview] 读取设置失败:', error.message);
+                return;
+            }
+            if (!extensionContext.isActive()) return;
             const val = (result[STORAGE_KEYS.COVER_SIZE] || 'medium') as string;
             applySettings(val);
         });

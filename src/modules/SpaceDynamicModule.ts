@@ -3,6 +3,7 @@ import { SELECTORS } from '../constants/selectors';
 import { DynamicVideoService, BiliDynamicVideo, DynamicVideoState } from '../services/DynamicVideoService';
 import { extractUid } from '../utils/dom';
 import { FilterEngine } from '../services/FilterEngine';
+import { extensionContext } from '../services/extensionContext';
 
 interface DynamicViewState {
     mid: number;
@@ -15,9 +16,11 @@ let viewState: DynamicViewState | null = null;
 
 /** 共享当前批次，避免重复点击或列表重建时重复推进分页。 */
 function loadVideos(state: DynamicViewState): Promise<DynamicVideoState> {
+    extensionContext.assertActive();
     if (!state.pending) {
         const service = DynamicVideoService;
         state.pending = service.fetchBatch(state.mid, state.data).then(data => {
+            extensionContext.assertActive();
             service.saveStateToSession(state.mid, data);
             state.data = data;
             return data;
@@ -28,13 +31,35 @@ function loadVideos(state: DynamicViewState): Promise<DynamicVideoState> {
     return state.pending;
 }
 
+/** 等待动态入口或列表容器，完成、超时及上下文失效共用清理路径。 */
+function waitForDynamicTarget(check: () => boolean) {
+    if (!extensionContext.isActive()) return;
+    let unsubscribe = () => {};
+    const stop = () => {
+        clearInterval(timer);
+        clearTimeout(timeout);
+        unsubscribe();
+    };
+    const timer = setInterval(() => {
+        if (!extensionContext.isActive() || check()) stop();
+    }, 100);
+    const timeout = setTimeout(stop, 5000);
+    unsubscribe = extensionContext.onInvalidated(stop);
+}
+
 /**
  * 空间动态视频模块
  * 负责在个人空间投稿页注入“动态投稿”分类，并渲染内容。
  */
 export const SpaceDynamicModule = {
     init() {
-        if (!location.href.includes('space.bilibili.com')) return;
+        if (!extensionContext.isActive() || !location.href.includes('space.bilibili.com')) return;
+        extensionContext.onInvalidated(() => {
+            if (isDynamicMode) this.toggleNativeElements(true);
+            isDynamicMode = false;
+            viewState = null;
+            document.querySelectorAll('.bili-enhanced-dynamic-tag').forEach(item => item.remove());
+        });
         this.startObserver();
         this.checkPendingMode();
     },
@@ -47,14 +72,12 @@ export const SpaceDynamicModule = {
         if (pending) {
             sessionStorage.removeItem('bili_enhanced_pending_dynamic');
             // 等待侧边栏项注入后点击它
-            const timer = setInterval(() => {
+            waitForDynamicTarget(() => {
                 const dynamicItem = document.querySelector('.bili-enhanced-dynamic-tag') as HTMLElement;
-                if (dynamicItem) {
-                    clearInterval(timer);
-                    this.switchToDynamicMode(dynamicItem);
-                }
-            }, 100);
-            setTimeout(() => clearInterval(timer), 5000); // 超时清理
+                if (!dynamicItem) return false;
+                this.switchToDynamicMode(dynamicItem);
+                return true;
+            });
         }
     },
 
@@ -76,6 +99,7 @@ export const SpaceDynamicModule = {
      * 注入侧边栏项
      */
     injectSidebarItem() {
+        if (!extensionContext.isActive()) return;
         if (document.querySelector('.bili-enhanced-dynamic-tag')) return;
 
         const sidebar = this.findSidebar();
@@ -112,10 +136,11 @@ export const SpaceDynamicModule = {
         }
 
         dynamicItem.addEventListener('click', (e) => {
+            if (!extensionContext.isActive()) return;
             e.preventDefault();
             e.stopPropagation();
             this.switchToDynamicMode(dynamicItem);
-        });
+        }, { signal: extensionContext.signal });
 
         // 插入到“视频”之后
         const firstItem = navContainer.querySelector('.item, .side-nav-item, .contribution-side-item, .side-nav__item') || navContainer.firstChild;
@@ -136,6 +161,7 @@ export const SpaceDynamicModule = {
 
         // 监听整个导航容器的点击，使用捕获模式确保优先处理
         navContainer.addEventListener('click', (e) => {
+            if (!extensionContext.isActive()) return;
             const target = e.target as HTMLElement;
             const item = target.closest('.item, .side-nav-item, .contribution-side-item, .side-nav__item');
             
@@ -149,7 +175,7 @@ export const SpaceDynamicModule = {
                     this.toggleNativeElements(true);
                 }
             }
-        }, true);
+        }, { capture: true, signal: extensionContext.signal });
     },
 
     findSidebar(): HTMLElement | null {
@@ -164,6 +190,7 @@ export const SpaceDynamicModule = {
      * 切换到动态视频模式
      */
     switchToDynamicMode(activeItem: HTMLElement) {
+        if (!extensionContext.isActive()) return;
         // 如果当前不是在投稿页的视频子项中，先跳转过去
         const isVideoPage = location.href.includes('/upload/video') || (location.href.endsWith('/video') && !location.href.includes('/upload'));
         if (!isVideoPage) {
@@ -187,18 +214,13 @@ export const SpaceDynamicModule = {
         // 等待原生容器加载完成
         let nativeContainer = this.findVideoContainer();
         if (!nativeContainer) {
-            const containerTimer = setInterval(() => {
-                if (!isDynamicMode || !activeItem.isConnected) {
-                    clearInterval(containerTimer);
-                    return;
-                }
+            waitForDynamicTarget(() => {
+                if (!isDynamicMode || !activeItem.isConnected) return true;
                 nativeContainer = this.findVideoContainer();
-                if (nativeContainer) {
-                    clearInterval(containerTimer);
-                    this.executeSwitchToDynamicMode(activeItem, nativeContainer);
-                }
-            }, 100);
-            setTimeout(() => clearInterval(containerTimer), 5000);
+                if (!nativeContainer) return false;
+                void this.executeSwitchToDynamicMode(activeItem, nativeContainer);
+                return true;
+            });
             return;
         }
 
@@ -209,6 +231,7 @@ export const SpaceDynamicModule = {
      * 执行真正的切换逻辑（确保容器已就绪）
      */
     async executeSwitchToDynamicMode(activeItem: HTMLElement, nativeContainer: HTMLElement) {
+        if (!extensionContext.isActive()) return;
         // 隐藏原生分页和原生内容
         this.toggleNativeElements(false);
         nativeContainer.style.display = 'none';
@@ -257,11 +280,12 @@ export const SpaceDynamicModule = {
         try {
             const data = await loadVideos(state);
             // SPA 切换后，旧请求仍可保存缓存，但不能更新新页面的列表。
-            if (viewState !== state || !dynamicContainer.isConnected || extractUid(location.href) !== mid) return;
+            if (!extensionContext.isActive() || viewState !== state || !dynamicContainer.isConnected || extractUid(location.href) !== mid) return;
             this.updateTabCount(activeItem, data.videos.length);
             this.renderVideos(dynamicContainer, data.videos);
             this.renderLoadMore(dynamicContainer, state);
         } catch (error) {
+            if (extensionContext.isInvalidationError(error)) return;
             console.error('[SpaceDynamicModule] 获取动态视频失败', error);
             if (viewState === state && dynamicContainer.isConnected && extractUid(location.href) === mid) {
                 if (state.data) {
@@ -326,18 +350,24 @@ export const SpaceDynamicModule = {
         btn.innerText = '点击加载更多动态视频';
         btn.style.cssText = 'padding: 10px 30px; border-radius: 4px; border: 1px solid #00aeec; background: transparent; color: #00aeec; cursor: pointer; transition: all 0.3s;';
         
-        btn.onmouseover = () => { btn.style.background = '#00aeec'; btn.style.color = '#fff'; };
-        btn.onmouseout = () => { btn.style.background = 'transparent'; btn.style.color = '#00aeec'; };
+        btn.addEventListener('mouseover', () => {
+            if (!extensionContext.isActive()) return;
+            btn.style.background = '#00aeec'; btn.style.color = '#fff';
+        }, { signal: extensionContext.signal });
+        btn.addEventListener('mouseout', () => {
+            if (!extensionContext.isActive()) return;
+            btn.style.background = 'transparent'; btn.style.color = '#00aeec';
+        }, { signal: extensionContext.signal });
 
-        btn.onclick = async () => {
-            if (state.pending || viewState !== state || !btn.isConnected) return;
+        btn.addEventListener('click', async () => {
+            if (!extensionContext.isActive() || state.pending || viewState !== state || !btn.isConnected) return;
             btn.disabled = true;
             btn.innerText = '正在加载...';
             
             try {
                 const data = await loadVideos(state);
                 // 切回动态模式会重建列表并等待同一请求，由新视图负责显示结果。
-                if (viewState !== state || !btn.isConnected || extractUid(location.href) !== state.mid) return;
+                if (!extensionContext.isActive() || viewState !== state || !btn.isConnected || extractUid(location.href) !== state.mid) return;
 
                 // 追加原始数据并保留日期、时长等字段，不再从渲染后的 DOM 反推缓存。
                 const added = data.videos.slice(previous.videos.length);
@@ -351,12 +381,13 @@ export const SpaceDynamicModule = {
                 }
                 this.renderLoadMore(container, state); // 重新把按钮放到底部
             } catch (error) {
+                if (extensionContext.isInvalidationError(error)) return;
                 console.error('[SpaceDynamicModule] 加载更多动态视频失败', error);
                 btn.innerText = '加载失败，点击重试';
             } finally {
-                btn.disabled = false;
+                if (extensionContext.isActive()) btn.disabled = false;
             }
-        };
+        }, { signal: extensionContext.signal });
 
         btnWrapper.appendChild(btn);
         container.appendChild(btnWrapper);

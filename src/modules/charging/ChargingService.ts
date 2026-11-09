@@ -3,6 +3,7 @@
  * 扫描器与统计栏继续通过此服务区分已确认充电、非充电和未知状态。
  */
 import { VideoDataCenter } from '../../services/DataCenter';
+import { extensionContext } from '../../services/extensionContext';
 
 const CACHE_KEY = 'Gemini_Bvid_Cache';
 
@@ -19,7 +20,12 @@ export class ChargingService {
   private listeners = new Set<(bvid: string) => void>();
 
   private constructor() {
-    this.loadCache();
+    extensionContext.onInvalidated(() => {
+      if (this.saveCacheTimer !== null) window.clearTimeout(this.saveCacheTimer);
+      this.saveCacheTimer = null;
+      this.listeners.clear();
+    });
+    if (extensionContext.isActive()) this.loadCache();
   }
 
   /** 返回扫描器与统计栏共享的充电状态服务。 */
@@ -61,6 +67,7 @@ export class ChargingService {
 
   /** 保存已确认集合，不把失败查询写成非充电。 */
   private saveCache(): void {
+    if (!extensionContext.isActive()) return;
     try {
       const data: StorageCache = {
         safe: Array.from(this.safeSet),
@@ -74,6 +81,7 @@ export class ChargingService {
 
   /** 防抖写入，避免每个视频完成时都全量序列化会话缓存。 */
   private scheduleSaveCache(): void {
+    if (!extensionContext.isActive()) return;
     if (this.saveCacheTimer) window.clearTimeout(this.saveCacheTimer);
     this.saveCacheTimer = window.setTimeout(() => {
       this.saveCache();
@@ -93,6 +101,7 @@ export class ChargingService {
 
   /** 订阅首次确认的 BV，供统计栏读取最新集合，不另外发起查询。 */
   public subscribe(callback: (bvid: string) => void) {
+    if (!extensionContext.isActive()) return () => {};
     this.listeners.add(callback);
     return () => this.listeners.delete(callback);
   }
@@ -102,11 +111,12 @@ export class ChargingService {
    * 调用方须通过 isKnownSafe 区分非充电和查询未知。
    */
   public async checkChargingStatus(bvid: string): Promise<boolean> {
+    if (!extensionContext.isActive()) return false;
     if (this.chargingSet.has(bvid)) return true;
     if (this.safeSet.has(bvid)) return false;
 
     const info = await VideoDataCenter.getVideoInfo(bvid);
-    if (!info) return false;
+    if (!extensionContext.isActive() || !info) return false;
     const confirmed = info.isCharging ? this.chargingSet : this.safeSet;
     // 同 BV 的多个调用可能共同等待详情，仅首次写入确认结果时发布一次。
     if (!confirmed.has(bvid)) {

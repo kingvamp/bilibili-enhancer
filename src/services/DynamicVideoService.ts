@@ -1,5 +1,6 @@
 // 动态视频的数据获取与会话缓存，分页状态由 SpaceDynamicModule 显式持有。
 import { ApiService } from './api';
+import { extensionContext } from './extensionContext';
 import { extractBvid } from '../utils/dom';
 
 /**
@@ -29,12 +30,15 @@ export const DynamicVideoService = {
      * 完整返回后才由调用方提交列表与游标，失败不会跳过已请求的页面。
      */
     async fetchBatch(mid: number, previous: DynamicVideoState | null): Promise<DynamicVideoState> {
+        extensionContext.assertActive();
         const videos: BiliDynamicVideo[] = [];
         let offset = previous?.offset ?? '';
         let hasMore = previous?.hasMore ?? true;
 
         for (let page = 0; page < 10 && videos.length < 18 && hasMore; page++) {
+            extensionContext.assertActive();
             const response = await ApiService.fetchSpaceDynamics(mid, offset);
+            extensionContext.assertActive();
             if (!response || response.code !== 0 || !response.data) {
                 throw new Error(response?.message || '获取空间动态失败');
             }
@@ -49,6 +53,7 @@ export const DynamicVideoService = {
      * 缓存管理：保存当前状态到 session
      */
     saveStateToSession(mid: number, state: DynamicVideoState) {
+        extensionContext.assertActive();
         const key = `bili_enhanced_dynamic_cache_${mid}`;
         sessionStorage.setItem(key, JSON.stringify({ ...state, timestamp: Date.now() }));
     },
@@ -57,6 +62,7 @@ export const DynamicVideoService = {
      * 缓存管理：从 session 恢复状态
      */
     loadStateFromSession(mid: number): DynamicVideoState | null {
+        if (!extensionContext.isActive()) return null;
         const key = `bili_enhanced_dynamic_cache_${mid}`;
         const raw = sessionStorage.getItem(key);
         if (!raw) return null;

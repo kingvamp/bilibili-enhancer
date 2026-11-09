@@ -2,6 +2,8 @@
  * B站 API 服务库：封装后台通信并解析具体业务响应。
  * 视频详情一次返回封面、分辨率、分 P 和充电状态，由 DataCenter 统一缓存。
  */
+import { sendExtensionMessage } from './extensionContext';
+
 export interface VideoRelation {
     fav: boolean;
     like: boolean;
@@ -48,18 +50,7 @@ export class VideoInfoError extends Error {
 
 /** 只处理扩展通信边界；业务数据在 await 后解析，异常不会遗漏在回调内。 */
 function sendBackground<T>(request: object): Promise<BackgroundResponse<T>> {
-    return new Promise((resolve, reject) => {
-        chrome.runtime.sendMessage(request, (response: BackgroundResponse<T> | undefined) => {
-            const error = chrome.runtime.lastError;
-            if (error) {
-                reject(new Error(error.message || '扩展后台通信失败'));
-            } else if (!response) {
-                reject(new Error('扩展后台未返回响应'));
-            } else {
-                resolve(response);
-            }
-        });
-    });
+    return sendExtensionMessage<BackgroundResponse<T>>(request);
 }
 
 export const ApiService = {

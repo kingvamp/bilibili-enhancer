@@ -1,4 +1,4 @@
-/* src/popup/popup.css */
+/* 配置面板样式：配合 popup.html，以紧凑间距和内容自然高度布局。 */
 
 :root {
     --primary-color: #00AEEC;
@@ -26,7 +26,7 @@ body {
 /* === 头部样式 === */
 .header {
     background-color: var(--card-bg);
-    padding: 12px 16px;
+    padding: 8px 12px;
     border-bottom: 1px solid var(--border-color);
     display: flex;
     justify-content: space-between;
@@ -53,15 +53,20 @@ body {
 }
 
 .container {
-    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
 }
 
 /* === 分组卡片 === */
 .section-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
     background: var(--card-bg);
     border-radius: 8px;
-    padding: 12px;
-    margin-bottom: 12px;
+    padding: 10px;
     box-shadow: var(--shadow);
     border: 1px solid var(--border-color);
 }
@@ -70,7 +75,6 @@ body {
     font-size: 12px;
     color: var(--text-sub);
     font-weight: bold;
-    margin-bottom: 10px;
     text-transform: uppercase;
     letter-spacing: 0.5px;
 }
@@ -80,15 +84,10 @@ body {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 12px;
     font-size: 13px;
     line-height: 1.4;
     position: relative;
     /* 为 Tooltip 定位做参考 */
-}
-
-.setting-item:last-child {
-    margin-bottom: 0;
 }
 
 /* 垂直布局 (用于分段控制器) */
@@ -98,7 +97,7 @@ body {
 }
 
 .column-layout .label-box {
-    margin-bottom: 8px;
+    margin-bottom: 4px;
     /* 标签和控制器之间的间距 */
     width: 100%;
 }
@@ -328,7 +327,6 @@ input:checked+.slider:before {
     display: flex;
     align-items: center;
     justify-content: center;
-    margin-top: 8px;
     font-weight: 500;
 }
 
@@ -376,13 +374,11 @@ input:checked+.slider:before {
 .small-btn {
     padding: 6px 8px;
     font-size: 12px;
-    margin-top: 0;
 }
 
 .btn-row {
     display: flex;
     gap: 8px;
-    margin-top: 4px;
 }
 
 .btn-row .btn {
@@ -394,5 +390,5 @@ input:checked+.slider:before {
     text-align: center;
     font-size: 11px;
     color: var(--text-sub);
-    padding: 4px 0 12px 0;
+    padding: 0 0 8px;
 }

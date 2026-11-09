@@ -1,4 +1,6 @@
-// 后台请求代理；下载历史的同步与清空按操作顺序提交，界面通过存储变更读取结果。
+// 后台请求代理；关注列表与下载历史统一提交，界面通过存储变更读取结果。
+import { syncFollowList } from './services/followList';
+
 let historyOperations: Promise<void> = Promise.resolve();
 let historySync: Promise<string[]> | null = null;
 
@@ -69,17 +71,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true;
     }
 
-    // 2. 新增：获取关注列表请求 (代理 fetch)
+    // 关注列表由后台完成整轮同步，多个标签页共用同一账号的在途请求。
     if (request.action === 'fetchFollowList') {
-        const { vmid, page, pageSize } = request;
-        const url = `https://api.bilibili.com/x/relation/followings?vmid=${vmid}&pn=${page}&ps=${pageSize}`;
-        
-        // 关键：credentials: 'include' 确保携带用户 Cookie (这样才能查看到私密的关注列表)
-        fetch(url, { credentials: 'include' })
-            .then(res => res.json())
-            .then(data => sendResponse({ success: true, data: data }))
-            .catch(err => sendResponse({ success: false, error: err.toString() }));
-        
+        syncFollowList(request.vmid, request.force === true)
+            .then(data => sendResponse({ success: true, data }))
+            .catch(error => {
+                console.error('[Background] 同步关注列表失败:', error);
+                sendResponse({ success: false, error: String(error) });
+            });
         return true; // 异步响应
     }
     // 图片下载失败明确返回错误，不将 HTTP 错误页面当作图片。

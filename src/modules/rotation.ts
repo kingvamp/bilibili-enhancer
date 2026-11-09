@@ -1,6 +1,8 @@
+// 管理播放器旋转按钮；上下文失效后移除旧按钮的交互监听。
 import { Module } from '../types';
 import { DOM_IDS } from '../constants';
 import { ICONS } from '../constants/icons';
+import { extensionContext } from '../services/extensionContext';
 
 // 当前旋转角度状态
 let currentRotation = 0;
@@ -11,6 +13,7 @@ let currentRotation = 0;
  * @param deg 旋转角度（90 或 -90）
  */
 function rotateVideo(deg: number): void {
+    if (!extensionContext.isActive()) return;
     const video = document.querySelector('video') as HTMLVideoElement | null;
     if (!video) return;
 
@@ -49,10 +52,14 @@ function createBtn(id: string, iconHtml: string, title: string, margin: string, 
     btn.style.cssText = `margin-right: ${margin}; cursor: pointer; color: hsla(0,0%,100%,.8); display: flex; align-items: center; justify-content: center;`;
     btn.innerHTML = iconHtml;
     btn.setAttribute('aria-label', title);
-    btn.onclick = onClick;
+    btn.addEventListener('click', onClick, { signal: extensionContext.signal });
     // 添加悬停效果
-    btn.onmouseenter = () => btn.style.color = '#fff';
-    btn.onmouseleave = () => btn.style.color = 'hsla(0,0%,100%,.8)';
+    btn.addEventListener('mouseenter', () => {
+        if (extensionContext.isActive()) btn.style.color = '#fff';
+    }, { signal: extensionContext.signal });
+    btn.addEventListener('mouseleave', () => {
+        if (extensionContext.isActive()) btn.style.color = 'hsla(0,0%,100%,.8)';
+    }, { signal: extensionContext.signal });
     return btn;
 }
 
@@ -62,7 +69,7 @@ export const RotationModule: Module = {
      * @param container 播放器控制栏容器
      */
     init: (container?: HTMLElement) => {
-        if (!container) return;
+        if (!container || !extensionContext.isActive()) return;
         // 创建左右旋转按钮
         const btnRight = createBtn(DOM_IDS.ROTATION_RIGHT_BTN, ICONS.ROTATE_RIGHT, '向右旋转', '12px', () => rotateVideo(90));
         const btnLeft = createBtn(DOM_IDS.ROTATION_LEFT_BTN, ICONS.ROTATE_LEFT, '向左旋转', '4px', () => rotateVideo(-90));

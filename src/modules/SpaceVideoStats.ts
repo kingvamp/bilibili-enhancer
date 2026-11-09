@@ -8,6 +8,7 @@ import { VideoRelation } from '../services/api';
 import { VideoDataCenter } from '../services/DataCenter';
 import { DownloadHistoryService } from '../services/downloadHistory';
 import { FilterEngine } from '../services/FilterEngine';
+import { extensionContext } from '../services/extensionContext';
 import { ChargingService } from './charging/ChargingService';
 import { extractBvid } from '../utils/dom';
 import { StyleManager } from '../utils/style';
@@ -40,28 +41,39 @@ class SpaceVideoStats {
 
     /** 启动共享观察与数据订阅，不依赖角标或筛选开关。 */
     public start() {
+        if (!extensionContext.isActive()) return;
         this.injectStyles();
         const engine = FilterEngine.getInstance();
-        engine.onMutation(() => this.schedule());
+        const unsubscribeMutation = engine.onMutation(() => this.schedule());
         engine.onScan(() => this.schedule());
         engine.start();
-        this.history.subscribe(() => this.schedule());
+        const unsubscribeHistory = this.history.subscribe(() => this.schedule());
         // 扫描器可能在本轮统计查询结束后才确认状态，无需依赖下一次 DOM 变化。
-        this.charging.subscribe(bvid => {
+        const unsubscribeCharging = this.charging.subscribe(bvid => {
             if (this.entries.has(bvid)) this.schedule();
         });
-        VideoDataCenter.subscribeRelation((bvid, relation) => {
+        const unsubscribeRelation = VideoDataCenter.subscribeRelation((bvid, relation) => {
+            if (!extensionContext.isActive()) return;
             const entry = this.entries.get(bvid);
             if (!entry) return;
             entry.relation = relation;
             this.schedule();
+        });
+        extensionContext.onInvalidated(() => {
+            window.clearTimeout(this.timer);
+            this.timer = undefined;
+            unsubscribeMutation();
+            unsubscribeHistory();
+            unsubscribeCharging();
+            unsubscribeRelation();
+            this.clear();
         });
         this.sync();
     }
 
     /** 合并同一批 DOM 和服务事件；持续更新时也不会无限推迟统计。 */
     private schedule() {
-        if (this.timer !== undefined) return;
+        if (!extensionContext.isActive() || this.timer !== undefined) return;
         this.timer = window.setTimeout(() => {
             this.timer = undefined;
             this.sync();
@@ -70,6 +82,7 @@ class SpaceVideoStats {
 
     /** 只从当前投稿列表取样，翻页时移除旧 BV 号并丢弃尚未开始的旧请求。 */
     private sync() {
+        if (!extensionContext.isActive()) return;
         const isVideoPage = /^\/\d+\/upload\/video\/?$/.test(location.pathname);
         const root = isVideoPage ? document.querySelector<HTMLElement>(SELECTOR.ROOT) : null;
         const anchor = root?.querySelector<HTMLElement>(SELECTOR.ANCHOR);
@@ -131,7 +144,7 @@ class SpaceVideoStats {
 
     /** 限制统计自身的并发，同 BV 请求由已有服务合并。 */
     private processQueue() {
-        while (this.active < CONFIG.concurrency && this.queue.length) {
+        while (extensionContext.isActive() && this.active < CONFIG.concurrency && this.queue.length) {
             const [bvid, entry] = this.queue.shift()!;
             if (this.entries.get(bvid) !== entry) continue;
             this.active++;
@@ -150,16 +163,18 @@ class SpaceVideoStats {
                 VideoDataCenter.getVideoRelation(bvid),
                 this.charging.checkChargingStatus(bvid)
             ]);
-            if (this.entries.get(bvid) !== entry) return;
+            if (!extensionContext.isActive() || this.entries.get(bvid) !== entry) return;
             // 服务返回的是合并过本地收藏更新的状态，不从卡片角标反推。
             if (relation) entry.relation = { ...relation, ...entry.relation };
             if (entry.relation.like === undefined || entry.relation.fav === undefined || this.getCharging(bvid) === undefined) {
                 console.warn('[SpaceVideoStats] 视频统计状态未完整获取:', bvid);
             }
         } catch (error) {
-            console.warn('[SpaceVideoStats] 获取当前页视频统计失败:', bvid, error);
+            if (!extensionContext.isInvalidationError(error)) {
+                console.warn('[SpaceVideoStats] 获取当前页视频统计失败:', bvid, error);
+            }
         } finally {
-            entry.pending = false;
+            if (extensionContext.isActive() && this.entries.get(bvid) === entry) entry.pending = false;
         }
     }
 
@@ -232,7 +247,7 @@ class SpaceVideoStats {
 let started = false;
 export const SpaceVideoStatsModule: Module = {
     init() {
-        if (started || location.hostname !== 'space.bilibili.com') return;
+        if (!extensionContext.isActive() || started || location.hostname !== 'space.bilibili.com') return;
         started = true;
         new SpaceVideoStats().start();
     }

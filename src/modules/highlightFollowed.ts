@@ -1,15 +1,12 @@
-// 通过 FilterEngine 的页面变化通知，为缓存关注列表中的 UP 主添加高亮。
+// 根据当前账号的关注快照协调页面高亮；复用 FilterEngine 通知和后台同步服务。
 import { Module } from '../types';
 import { showToast } from '../utils/toast';
 import { SELECTORS } from '../constants/selectors';
+import { STORAGE_KEYS } from '../constants';
 import { extractUid } from '../utils/dom';
-import { debounce } from '../utils/common';
 import { FilterEngine } from '../services/FilterEngine';
-
-const STORAGE_KEY_ENABLE = 'enable_highlight_follow';
-const STORAGE_KEY_LIST = 'follow_list_cache';
-const STORAGE_KEY_TIME = 'follow_list_last_update';
-const CACHE_TIME = 24 * 60 * 60 * 1000; // 24小时缓存
+import { getFollowListStorageKey, isFollowListSnapshot } from '../services/followList';
+import { extensionContext, sendExtensionMessage } from '../services/extensionContext';
 
 // CSS 样式 (玫红色高亮)
 const CSS = `
@@ -26,198 +23,176 @@ const CSS = `
 `;
 
 let isRunning = false;
-let followSet: Set<number> = new Set();
+let activeUID: string | null = null;
+let followSet = new Set<number>();
 let styleEl: HTMLStyleElement | null = null;
+let requestVersion = 0;
+let cacheVersion = 0;
 
-// === 辅助函数 ===
+/** 读取当前登录账号；退出登录不再使用上一账号的关注关系。 */
 function getMyUID(): string | null {
-    const match = document.cookie.match(/(?:^|; )DedeUserID=([^;]*)/);
+    const match = document.cookie.match(/(?:^|;\s*)DedeUserID=([1-9]\d*)(?:;|$)/);
     return match ? match[1] : null;
 }
 
-// 注入样式
-function injectStyle() {
-    if (document.getElementById('bili-highlight-style')) return;
+/** 注入本模块样式，关闭时统一移除。 */
+function injectStyle(): void {
+    styleEl = document.getElementById('bili-highlight-style') as HTMLStyleElement | null;
+    if (styleEl) return;
     styleEl = document.createElement('style');
     styleEl.id = 'bili-highlight-style';
     styleEl.textContent = CSS;
     document.head.appendChild(styleEl);
 }
 
-// 移除样式
-function removeStyle() {
-    if (styleEl) {
-        styleEl.remove();
-        styleEl = null;
-    }
-    // 清理页面上已有的标记
-    document.querySelectorAll('.bili-followed-user').forEach(el => el.classList.remove('bili-followed-user'));
-    document.querySelectorAll('.bili-followed-avatar').forEach(el => el.classList.remove('bili-followed-avatar'));
-    document.querySelectorAll('[data-bili-follow-checked]').forEach(el => el.removeAttribute('data-bili-follow-checked'));
+/** 只在状态变化时写 class，避免共享观察器反复触发无效扫描。 */
+function setHighlightClass(element: HTMLElement, name: string, enabled: boolean): void {
+    if (element.classList.contains(name) !== enabled) element.classList.toggle(name, enabled);
 }
 
-// 核心高亮逻辑
-function highlight() {
-    if (!isRunning || followSet.size === 0) return;
-
-    const links = document.querySelectorAll(SELECTORS.USER.SPACE_LINK);
-    links.forEach((link) => {
-        // 类型断言，确保它是 HTMLAnchorElement
-        const anchor = link as HTMLAnchorElement;
-
-        if (anchor.dataset.biliFollowChecked) return;
-
-        const uid = extractUid(anchor.href);
-        if (!uid) return;
-
-        if (followSet.has(uid)) {
-            const img = anchor.querySelector('img');
-            if (img) {
-                anchor.classList.add('bili-followed-avatar');
-            } else if (anchor.innerText.trim().length > 0) {
-                if (!anchor.classList.contains('bili-header-m-avatar-icon')) {
-                    anchor.classList.add('bili-followed-user');
-                }
-            }
-        }
-        anchor.dataset.biliFollowChecked = "true";
-    });
+/** 每轮按当前链接重新判定，同时撤销取关、节点复用和空列表留下的旧标记。 */
+function highlight(): void {
+    const links = document.querySelectorAll<HTMLElement>(
+        `${SELECTORS.USER.SPACE_LINK}, .bili-followed-user, .bili-followed-avatar`
+    );
+    for (const element of links) {
+        const uid = element instanceof HTMLAnchorElement ? extractUid(element.href) : null;
+        const followed = isRunning && uid !== null && followSet.has(uid);
+        const hasImage = !!element.querySelector('img');
+        setHighlightClass(element, 'bili-followed-avatar', followed && hasImage);
+        setHighlightClass(element, 'bili-followed-user', followed && !hasImage &&
+            element.innerText.trim().length > 0 && !element.classList.contains('bili-header-m-avatar-icon'));
+    }
 }
 
-// === 数据同步 ===
-async function syncFollowList(force = false): Promise<void> {
-    const myUID = getMyUID();
-    if (!myUID) {
-        if (force) showToast("❌ 未登录，无法获取关注列表");
+/** 账号变化时立即丢弃旧内存关系，并失效上一账号的异步请求。 */
+function updateAccount(): boolean {
+    const uid = getMyUID();
+    if (uid === activeUID) return false;
+    activeUID = uid;
+    followSet.clear();
+    requestVersion++;
+    return true;
+}
+
+/** 统一处理页面变化和标签页重新激活；账号更换后重新读取对应快照。 */
+function refreshHighlights(): void {
+    if (!isRunning) return;
+    if (!extensionContext.isActive()) {
+        stop();
         return;
     }
+    if (updateAccount()) void syncFollowList(false);
+    highlight();
+}
 
-    // 检查缓存
-    const result = await chrome.storage.local.get([STORAGE_KEY_LIST, STORAGE_KEY_TIME]);
-    
-    const cachedList = (result[STORAGE_KEY_LIST] || []) as number[];
-    
-    const lastUpdate = (result[STORAGE_KEY_TIME] || 0) as number;
-    const now = Date.now();
-
-    if (!force && cachedList.length > 0 && (now - lastUpdate < CACHE_TIME)) {
-        followSet = new Set(cachedList);
-        highlight(); // 立即执行一次
+/** 仅接受当前启用轮次、当前账号的响应；后收到的旧读取不能覆盖存储通知。 */
+async function syncFollowList(force: boolean): Promise<void> {
+    if (!extensionContext.isActive()) return;
+    updateAccount();
+    highlight();
+    const uid = activeUID;
+    if (!uid) {
+        if (force) showToast('❌ 未登录，无法获取关注列表');
         return;
     }
-
-    if (force) showToast("🔄 开始同步关注列表...");
-
-    // 开始从 API 拉取
-    let allFollowings: number[] = [];
-    let page = 1;
-    const pageSize = 50;
-    let keepFetching = true;
-
+    const version = ++requestVersion;
+    const observedCacheVersion = cacheVersion;
+    if (force) showToast('🔄 开始同步关注列表...');
     try {
-        while (keepFetching) {
-            // 安全检查
-            if (!chrome.runtime?.id) break;
-
-            // 请求 Background 代理
-            const response = await chrome.runtime.sendMessage({ 
-                action: 'fetchFollowList', 
-                vmid: myUID, 
-                page, 
-                pageSize 
-            });
-
-            if (response && response.success && response.data && response.data.code === 0) {
-                const list = response.data.data.list;
-                if (list && list.length > 0) {
-                    const uids = list.map((u: any) => u.mid);
-                    allFollowings = allFollowings.concat(uids);
-                    
-                    if (list.length < pageSize) {
-                        keepFetching = false; // 最后一页
-                    } else {
-                        page++; // 下一页
-                        // 稍微延时，防封控
-                        await new Promise(r => setTimeout(r, 200));
-                    }
-                } else {
-                    keepFetching = false;
-                }
-            } else {
-                console.warn("API Error or End", response);
-                keepFetching = false;
-            }
+        const response = await sendExtensionMessage<{ success: boolean; data?: unknown; error?: string }>({
+            action: 'fetchFollowList', vmid: uid, force
+        });
+        if (!extensionContext.isActive()) return;
+        if (!response?.success) throw new Error(response?.error || '后台未确认关注列表同步成功');
+        if (!isFollowListSnapshot(response.data, uid)) throw new Error('关注列表快照无效');
+        if (!isRunning || version !== requestVersion) return;
+        if (getMyUID() !== uid) {
+            refreshHighlights();
+            return;
         }
-
-        // 保存数据
-        if (allFollowings.length > 0) {
-            await chrome.storage.local.set({
-                [STORAGE_KEY_LIST]: allFollowings,
-                [STORAGE_KEY_TIME]: now
-            });
-            followSet = new Set(allFollowings);
+        if (observedCacheVersion === cacheVersion) {
+            followSet = new Set(response.data.list);
             highlight();
-            if (force) showToast(`✅ 同步完成，共 ${allFollowings.length} 人`);
-        } else {
-            if (force) showToast("⚠️ 未获取到关注数据");
         }
-
-    } catch (e) {
-        console.error(e);
-        if (force) showToast("❌ 同步失败");
+        if (force) showToast(`✅ 同步完成，共 ${followSet.size} 人`);
+    } catch (error) {
+        if (extensionContext.isInvalidationError(error)) return;
+        console.error('[HighlightFollowed] 同步关注列表失败:', error);
+        refreshHighlights();
+        if (force && isRunning && version === requestVersion) {
+            showToast(`❌ 同步失败：${error instanceof Error ? error.message : String(error)}`);
+        }
     }
 }
 
-// === 模块控制 ===
-
-// 防抖高亮函数，避免 DOM 高频变化时重复执行全量扫描
-const debouncedHighlight = debounce(() => highlight(), 200);
-
-function start() {
-    if (isRunning) return;
+/** 开启时读取当前账号；后台决定使用有效缓存还是执行完整同步。 */
+function start(): void {
+    if (!extensionContext.isActive() || isRunning) return;
     isRunning = true;
     injectStyle();
-    
-    // 初始化时尝试同步（读取缓存或更新）
-    syncFollowList(false);
+    void syncFollowList(false);
 }
 
-function stop() {
+/** 关闭后失效在途响应并撤销标记，存储通知不得重新添加样式。 */
+function stop(): void {
     isRunning = false;
-    removeStyle();
-    // 页面变化只订阅一次；关闭后由 isRunning 阻止后续高亮。
+    requestVersion++;
+    followSet.clear();
+    styleEl?.remove();
+    styleEl = null;
+    highlight();
 }
 
 export const HighlightFollowedModule: Module = {
     init: () => {
-        // 全页生命周期只订阅一次，开关切换不重复注册回调。
-        FilterEngine.getInstance().onMutation(() => {
-            if (!chrome.runtime?.id) {
-                isRunning = false;
+        if (!extensionContext.isActive()) return;
+        extensionContext.onInvalidated(stop);
+        // 共享观察器已合并页面变化，无需再叠加会被持续变化推迟的防抖。
+        FilterEngine.getInstance().onMutation(refreshHighlights);
+        window.addEventListener('focus', refreshHighlights, { signal: extensionContext.signal });
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) refreshHighlights();
+        }, { signal: extensionContext.signal });
+
+        // 先订阅再读取设置，防止较晚返回的初始化读取覆盖用户刚刚关闭的状态。
+        let settingsChanged = false;
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (!extensionContext.isActive()) return;
+            if (area === 'sync' && changes[STORAGE_KEYS.HIGHLIGHT]) {
+                settingsChanged = true;
+                (changes[STORAGE_KEYS.HIGHLIGHT].newValue ?? true) ? start() : stop();
+            }
+            if (area !== 'local' || !isRunning) return;
+            if (getMyUID() !== activeUID) refreshHighlights();
+            if (!activeUID) return;
+            const change = changes[getFollowListStorageKey(activeUID)];
+            if (!change) return;
+            cacheVersion++;
+            if (isFollowListSnapshot(change.newValue, activeUID)) {
+                followSet = new Set(change.newValue.list);
+            } else {
+                followSet.clear();
+                if (change.newValue !== undefined) console.error('[HighlightFollowed] 关注列表缓存格式无效');
+            }
+            highlight();
+        });
+        chrome.storage.sync.get([STORAGE_KEYS.HIGHLIGHT], result => {
+            const error = chrome.runtime.lastError;
+            if (!extensionContext.isActive() || (error && extensionContext.isInvalidationError(error))) return;
+            if (error) {
+                console.error('[HighlightFollowed] 读取高亮设置失败:', error.message);
                 return;
             }
-            debouncedHighlight();
+            if (!settingsChanged && (result[STORAGE_KEYS.HIGHLIGHT] ?? true)) start();
         });
 
-        // 1. 读取开关设置
-        chrome.storage.sync.get([STORAGE_KEY_ENABLE], (result) => {
-            const shouldEnable = result[STORAGE_KEY_ENABLE] !== undefined ? result[STORAGE_KEY_ENABLE] : true;
-            if (shouldEnable) start();
-        });
-
-        // 2. 监听开关变化
-        chrome.storage.onChanged.addListener((changes) => {
-            if (changes[STORAGE_KEY_ENABLE]) {
-                changes[STORAGE_KEY_ENABLE].newValue ? start() : stop();
-            }
-        });
-
-        // 3. 监听来自 Popup 的“强制更新”消息
-        chrome.runtime.onMessage.addListener((request) => {
-            if (request.action === 'forceUpdateFollowList') {
-                if (isRunning) syncFollowList(true);
-                else showToast("请先开启高亮功能");
-            }
+        // Popup 只需通知当前页面；后台提交后所有标签页都会收到同一份快照。
+        chrome.runtime.onMessage.addListener(request => {
+            if (!extensionContext.isActive()) return;
+            if (request.action !== 'forceUpdateFollowList') return;
+            if (isRunning) void syncFollowList(true);
+            else showToast('请先开启高亮功能');
         });
     }
 };

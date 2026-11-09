@@ -1,5 +1,6 @@
 // 统一卡片身份、DOM 通知与多规则视觉效果，供筛选器和增强模块复用。
 import { SELECTORS } from '../constants/selectors';
+import { extensionContext } from './extensionContext';
 import { findVideoCardWrapper, extractBvid, findCoverInElement, isInsideExcludedArea } from '../utils/dom';
 
 /**
@@ -40,7 +41,21 @@ export class FilterEngine {
     private scanTimeout: number | undefined;
     private scanStarted = false;
 
-    private constructor() {}
+    private constructor() {
+        extensionContext.onInvalidated(() => this.stop());
+    }
+
+    /** 上下文失效后终止共享扫描，并释放旧任务和节点引用。 */
+    private stop() {
+        this.observer?.disconnect();
+        this.observer = null;
+        window.clearTimeout(this.scanTimeout);
+        this.scanTimeout = undefined;
+        this.scanStarted = false;
+        this.scanListeners = [];
+        this.mutationListeners = [];
+        this.states.clear();
+    }
 
     public static getInstance(): FilterEngine {
         if (!FilterEngine.instance) {
@@ -53,6 +68,7 @@ export class FilterEngine {
      * 注册扫描监听器（视频卡片级别）
      */
     public onScan(callback: (card: HTMLElement, bvid: string | null) => void) {
+        if (!extensionContext.isActive()) return;
         this.scanListeners.push(callback);
         // 如果扫描已启动，立即扫一遍
         if (this.scanStarted) this.scan();
@@ -62,14 +78,15 @@ export class FilterEngine {
      * 注册通用 DOM 变化监听器，避免各模块各自创建 MutationObserver
      */
     public onMutation(callback: () => void) {
+        if (!extensionContext.isActive()) return () => {};
         this.mutationListeners.push(callback);
         this.ensureObserver();
         return () => { this.mutationListeners = this.mutationListeners.filter(listener => listener !== callback); };
     }
 
-    /** 启动共享观察，覆盖节点替换、文本更新及视频身份属性变化。 */
+    /** 启动共享观察，覆盖节点替换、文本更新及用户/视频链接变化。 */
     private ensureObserver() {
-        if (this.observer) return;
+        if (!extensionContext.isActive() || this.observer) return;
         this.observer = new MutationObserver(records => this.handleMutations(records));
         this.observer.observe(document.body, {
             childList: true, subtree: true, characterData: true,
@@ -91,6 +108,7 @@ export class FilterEngine {
 
     /** 先失效旧身份再批量通知，保留一次观察批次内 A→B→A 的变化。 */
     private handleMutations(records: MutationRecord[]) {
+        if (!extensionContext.isActive()) return;
         const invalidated = new Set<HTMLElement>();
         let changed = false;
         for (const record of records) {
@@ -103,7 +121,10 @@ export class FilterEngine {
                     if (record.oldValue !== target.getAttribute(name)) changed = true;
                     continue;
                 }
-                if (extractBvid(record.oldValue) === extractBvid(target.getAttribute(name))) continue;
+                const currentValue = target.getAttribute(name);
+                // 用户空间链接没有 BV，但其变化仍须通知高亮等通用订阅者。
+                if (record.oldValue !== currentValue) changed = true;
+                if (extractBvid(record.oldValue) === extractBvid(currentValue)) continue;
                 for (const element of this.states.keys()) {
                     if (element === target || element.contains(target)) invalidated.add(element);
                 }
@@ -135,6 +156,7 @@ export class FilterEngine {
 
     /** 返回当前 DOM 对应的身份对象，可用于保存异步任务的起点。 */
     public getIdentity(card: HTMLElement): CardIdentity {
+        if (!extensionContext.isActive()) return { bvid: null };
         this.ensureObserver();
         this.flushMutations();
         const bvid = this.tryExtractBvid(card);
@@ -144,7 +166,8 @@ export class FilterEngine {
 
     /** 同时校验节点存活、扫描区域、当前 BV 与身份引用，拒绝旧一轮响应。 */
     public isCurrent(card: HTMLElement, identity: CardIdentity): boolean {
-        return card.isConnected && !isInsideExcludedArea(card) && this.getIdentity(card) === identity;
+        return extensionContext.isActive() && card.isConnected &&
+            !isInsideExcludedArea(card) && this.getIdentity(card) === identity;
     }
 
     /** 身份变化时移除旧筛选效果，不把上一视频的结果带到复用节点。 */
@@ -160,6 +183,7 @@ export class FilterEngine {
      * 应用过滤规则
      */
     public apply(card: HTMLElement, filterId: string, mode: FilterMode) {
+        if (!extensionContext.isActive()) return;
         this.getIdentity(card);
         const state = this.states.get(card)!;
         // 设置重处理或异步回调可能直接写入，不能只依赖扫描入口排除顶栏。
@@ -176,7 +200,7 @@ export class FilterEngine {
      * 启动视频卡片扫描引擎
      */
     public start() {
-        if (this.scanStarted) return;
+        if (!extensionContext.isActive() || this.scanStarted) return;
         this.scanStarted = true;
 
         this.ensureObserver();
@@ -187,6 +211,7 @@ export class FilterEngine {
      * 强制重新扫描并应用所有过滤器
      */
     public reprocess(bvid?: string) {
+        if (!extensionContext.isActive()) return;
         this.scanStarted = true;
         this.ensureObserver();
         this.scan(bvid);
@@ -194,15 +219,19 @@ export class FilterEngine {
 
     /** 合并一批变更，不因持续 DOM 更新无限推迟处理。 */
     private debouncedScan() {
-        if (this.scanTimeout !== undefined) return;
+        if (!extensionContext.isActive() || this.scanTimeout !== undefined) return;
         this.scanTimeout = window.setTimeout(() => {
             this.scanTimeout = undefined;
-            this.mutationListeners.forEach(callback => callback());
+            for (const callback of this.mutationListeners) {
+                if (!extensionContext.isActive()) return;
+                callback();
+            }
             if (this.scanStarted) this.scan();
         }, 200);
     }
 
     private scan(onlyBvid?: string) {
+        if (!extensionContext.isActive()) return;
         this.flushMutations();
         // 清理已脱离 DOM 或移入排除区域的状态，恢复旧过滤效果并失效在途结果。
         for (const [card, state] of this.states) {
@@ -218,7 +247,10 @@ export class FilterEngine {
             if (isInsideExcludedArea(card)) return;
             const identity = this.getIdentity(card);
             if (onlyBvid !== undefined && identity.bvid !== onlyBvid) return;
-            this.scanListeners.forEach(callback => callback(card, identity.bvid));
+            for (const callback of this.scanListeners) {
+                if (!extensionContext.isActive()) return;
+                callback(card, identity.bvid);
+            }
         });
     }
 

@@ -4,6 +4,7 @@ import { STORAGE_KEYS } from '../constants';
 import { VideoDataCenter } from '../services/DataCenter';
 import { DownloadHistoryService } from '../services/downloadHistory';
 import { FilterEngine } from '../services/FilterEngine';
+import { extensionContext } from '../services/extensionContext';
 
 /**
  * 互动状态过滤模块 (Refactored to use FilterEngine)
@@ -49,6 +50,7 @@ function checkAndApply(card: HTMLElement, bvid: string | null) {
 
 export const InteractionFilterModule: Module = {
     init: () => {
+        if (!extensionContext.isActive()) return;
         const engine = FilterEngine.getInstance();
         const history = DownloadHistoryService.getInstance();
         engine.onScan(checkAndApply);
@@ -64,6 +66,12 @@ export const InteractionFilterModule: Module = {
             STORAGE_KEYS.FILTER_FAVORITED,
             STORAGE_KEYS.FILTER_DOWNLOADED
         ], (result) => {
+            const error = chrome.runtime.lastError;
+            if (!extensionContext.isActive() || (error && extensionContext.isInvalidationError(error))) return;
+            if (error) {
+                console.error('[interactionFilter] 读取互动筛选设置失败:', error.message);
+                return;
+            }
             settings.filterLiked = !!result[STORAGE_KEYS.FILTER_LIKED];
             settings.filterFavorited = !!result[STORAGE_KEYS.FILTER_FAVORITED];
             settings.filterDownloaded = !!result[STORAGE_KEYS.FILTER_DOWNLOADED];
@@ -74,6 +82,7 @@ export const InteractionFilterModule: Module = {
         });
 
         chrome.storage.onChanged.addListener((changes, area) => {
+            if (!extensionContext.isActive()) return;
             if (area !== 'sync') return;
             let changed = false;
             if (changes[STORAGE_KEYS.FILTER_LIKED]) {

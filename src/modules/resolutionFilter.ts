@@ -6,6 +6,7 @@ import { Module } from '../types';
 import { STORAGE_KEYS } from '../constants';
 import { VideoDataCenter } from '../services/DataCenter';
 import { FilterEngine } from '../services/FilterEngine';
+import { extensionContext } from '../services/extensionContext';
 
 const RESOLUTION_KEYS = [
     ['8K', STORAGE_KEYS.FILTER_RESOLUTION_8K],
@@ -35,15 +36,23 @@ function checkAndApply(card: HTMLElement, bvid: string | null) {
 export const ResolutionFilterModule: Module = {
     /** 订阅卡片与设置变化，不维护第二套清晰度开关命名。 */
     init: () => {
+        if (!extensionContext.isActive()) return;
         const engine = FilterEngine.getInstance();
         engine.onScan(checkAndApply);
         chrome.storage.sync.get(RESOLUTION_KEYS.map(([, key]) => key), result => {
+            const error = chrome.runtime.lastError;
+            if (!extensionContext.isActive() || (error && extensionContext.isInvalidationError(error))) return;
+            if (error) {
+                console.error('[resolutionFilter] 读取分辨率筛选设置失败:', error.message);
+                return;
+            }
             for (const [resolution, key] of RESOLUTION_KEYS) {
                 if (result[key]) hiddenResolutions.add(resolution);
             }
             engine.reprocess();
         });
         chrome.storage.onChanged.addListener((changes, area) => {
+            if (!extensionContext.isActive()) return;
             if (area !== 'sync') return;
             let changed = false;
             for (const [resolution, key] of RESOLUTION_KEYS) {

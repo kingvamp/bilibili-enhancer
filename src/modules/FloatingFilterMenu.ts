@@ -5,6 +5,7 @@
 
 import { Module } from '../types';
 import { STORAGE_KEYS } from '../constants';
+import { extensionContext, saveExtensionSettings } from '../services/extensionContext';
 import { readChargingMode } from './charging/settings';
 import { bindFilterMenuDrag, getAlignmentClass, setAlignmentClass } from './floatingFilterMenuDrag';
 
@@ -14,6 +15,7 @@ import { bindFilterMenuDrag, getAlignmentClass, setAlignmentClass } from './floa
 
 export const FloatingFilterMenuModule: Module = {
     init: () => {
+        if (!extensionContext.isActive()) return;
         createMenu();
         startVisibilityMonitor();
     }
@@ -34,6 +36,7 @@ function isPlaybackPage() {
  */
 function startVisibilityMonitor() {
     const check = () => {
+        if (!extensionContext.isActive()) return;
         const container = document.getElementById('gemini-floating-filter');
         if (!container) return;
         
@@ -49,12 +52,14 @@ function startVisibilityMonitor() {
     check();
     
     // 定时检查以适配单页跳转
-    setInterval(check, 1000);
+    const timer = setInterval(check, 1000);
+    extensionContext.onInvalidated(() => clearInterval(timer));
 }
 
 
 
 function createMenu() {
+    if (!extensionContext.isActive()) return;
     if (document.getElementById('gemini-floating-filter')) return;
 
     const container = document.createElement('div');
@@ -172,15 +177,21 @@ function createMenu() {
     bindFilterMenuDrag(container, toggle, panel);
 
     closeBtn.addEventListener('click', (e) => {
+        if (!extensionContext.isActive()) return;
         e.stopPropagation();
         panel.classList.remove('active');
         toggle.classList.remove('hidden');
-        chrome.storage.sync.set({ [STORAGE_KEYS.FILTER_PANEL_EXPANDED]: false });
-    });
+        void saveExtensionSettings({ [STORAGE_KEYS.FILTER_PANEL_EXPANDED]: false });
+    }, { signal: extensionContext.signal });
 
     // === 重置确认逻辑 ===
     let resetTimer: number | null = null;
+    extensionContext.onInvalidated(() => {
+        if (resetTimer !== null) clearTimeout(resetTimer);
+        container.remove();
+    });
     resetBtn.addEventListener('click', (e) => {
+        if (!extensionContext.isActive()) return;
         e.stopPropagation();
         if (resetBtn.classList.contains('gemini-confirming')) {
             resetBtn.classList.remove('gemini-confirming');
@@ -189,7 +200,7 @@ function createMenu() {
                 clearTimeout(resetTimer);
                 resetTimer = null;
             }
-            chrome.storage.sync.set({
+            void saveExtensionSettings({
                 [STORAGE_KEYS.DURATION_FILTER_ENABLE]: false,
                 [STORAGE_KEYS.DURATION_FILTER_MIN]: 0,
                 [STORAGE_KEYS.DURATION_FILTER_MAX]: 0,
@@ -209,18 +220,20 @@ function createMenu() {
             resetBtn.classList.add('gemini-confirming');
             resetBtn.setAttribute('title', '再次点击确定重置');
             resetTimer = window.setTimeout(() => {
+                if (!extensionContext.isActive()) return;
                 resetBtn.classList.remove('gemini-confirming');
                 resetBtn.setAttribute('title', '重置所有筛选器');
                 resetTimer = null;
             }, 3000);
         }
-    });
+    }, { signal: extensionContext.signal });
 
     bindData();
 }
 
 /** 绑定本面板的固定控件，复用布尔项映射并从当前控件状态计算激活提示。 */
 function bindData() {
+    if (!extensionContext.isActive()) return;
     const durationEnable = document.getElementById('gemini-duration-enable') as HTMLInputElement;
     const durationMin = document.getElementById('gemini-duration-min') as HTMLInputElement;
     const durationMax = document.getElementById('gemini-duration-max') as HTMLInputElement;
@@ -276,6 +289,12 @@ function bindData() {
     ];
 
     chrome.storage.sync.get(keys, (res) => {
+        const error = chrome.runtime.lastError;
+        if (error) {
+            if (!extensionContext.isInvalidationError(error)) console.error('[FloatingFilterMenu] 读取筛选设置失败:', error.message);
+            return;
+        }
+        if (!extensionContext.isActive()) return;
         const container = document.getElementById('gemini-floating-filter')!;
         const expanded = !!res[STORAGE_KEYS.FILTER_PANEL_EXPANDED];
         const panel = document.getElementById('gemini-filter-panel')!;
@@ -312,34 +331,40 @@ function bindData() {
 
     // 监听输入并更新；激活提示在本地相关控件变化后立即刷新。
     durationEnable.addEventListener('change', () => {
-        chrome.storage.sync.set({ [STORAGE_KEYS.DURATION_FILTER_ENABLE]: durationEnable.checked });
+        if (!extensionContext.isActive()) return;
+        void saveExtensionSettings({ [STORAGE_KEYS.DURATION_FILTER_ENABLE]: durationEnable.checked });
         updateDurationControlsState();
         updateActiveBadgeState();
-    });
+    }, { signal: extensionContext.signal });
     durationMin.addEventListener('input', () => {
-        chrome.storage.sync.set({ [STORAGE_KEYS.DURATION_FILTER_MIN]: parseInt(durationMin.value) || 0 });
-    });
+        if (!extensionContext.isActive()) return;
+        void saveExtensionSettings({ [STORAGE_KEYS.DURATION_FILTER_MIN]: parseInt(durationMin.value) || 0 });
+    }, { signal: extensionContext.signal });
     durationMax.addEventListener('input', () => {
-        chrome.storage.sync.set({ [STORAGE_KEYS.DURATION_FILTER_MAX]: parseInt(durationMax.value) || 0 });
-    });
+        if (!extensionContext.isActive()) return;
+        void saveExtensionSettings({ [STORAGE_KEYS.DURATION_FILTER_MAX]: parseInt(durationMax.value) || 0 });
+    }, { signal: extensionContext.signal });
     durationMode.addEventListener('change', () => {
-        chrome.storage.sync.set({ [STORAGE_KEYS.DURATION_FILTER_MODE]: durationMode.value });
-    });
+        if (!extensionContext.isActive()) return;
+        void saveExtensionSettings({ [STORAGE_KEYS.DURATION_FILTER_MODE]: durationMode.value });
+    }, { signal: extensionContext.signal });
     booleanControls.forEach(({ key, input }) => {
         input.addEventListener('change', () => {
-            chrome.storage.sync.set({ [key]: input.checked });
+            if (!extensionContext.isActive()) return;
+            void saveExtensionSettings({ [key]: input.checked });
             updateActiveBadgeState();
-        });
+        }, { signal: extensionContext.signal });
     });
     chargingItems.forEach(item => {
         item.addEventListener('click', () => {
-            chrome.storage.sync.set({ [STORAGE_KEYS.HIDE_CHARGING]: item.dataset.value });
-        });
+            if (!extensionContext.isActive()) return;
+            void saveExtensionSettings({ [STORAGE_KEYS.HIDE_CHARGING]: item.dataset.value });
+        }, { signal: extensionContext.signal });
     });
 
     // 外部变化只更新关联控件；坐标、展开状态等变化无需重算筛选提示。
     chrome.storage.onChanged.addListener((changes, area) => {
-        if (area !== 'sync') return;
+        if (!extensionContext.isActive() || area !== 'sync') return;
         if (changes[STORAGE_KEYS.DURATION_FILTER_ENABLE]) {
             durationEnable.checked = !!changes[STORAGE_KEYS.DURATION_FILTER_ENABLE].newValue;
             updateDurationControlsState();
