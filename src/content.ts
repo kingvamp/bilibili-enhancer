@@ -10,7 +10,7 @@ import { VideoDownloadModule } from './modules/downloadVideo';
 import { ChargingBlockerModule } from './modules/chargingBlocker';
 import { DurationFilterModule } from './modules/durationFilter';
 import { OneClickFavoriteModule } from './modules/oneClickFavorite';
-import { FloatingFilterMenuModule } from './modules/FloatingFilterMenu';
+import { InlineFilterBarModule } from './modules/InlineFilterBar';
 import { InteractionFilterModule } from './modules/interactionFilter';
 import { ResolutionFilterModule } from './modules/resolutionFilter';
 import { SpaceDynamicModule } from './modules/SpaceDynamicModule';
@@ -18,7 +18,8 @@ import { SpaceVideoStatsModule } from './modules/SpaceVideoStats';
 import { FilterEngine } from './services/FilterEngine';
 import { ToolbarManager } from './services/toolbarManager';
 import { SELECTORS } from './constants/selectors';
-import { extensionContext } from './services/extensionContext';
+import { extensionContext, sendExtensionMessage } from './services/extensionContext';
+import { showToast } from './utils/toast';
 
 /** 统一启动全局模块，所有原生 DOM 写入均位于站点首次挂载之后。 */
 function initializeEnhancements(): void {
@@ -28,12 +29,8 @@ function initializeEnhancements(): void {
     CoverPreviewModule.init();
     HighlightFollowedModule.init();
     ThumbnailEnhancerModule.init();
-    ChargingBlockerModule.init();
-    DurationFilterModule.init();
+    void initializeFilters();
     OneClickFavoriteModule.init();
-    FloatingFilterMenuModule.init();
-    InteractionFilterModule.init();
-    ResolutionFilterModule.init();
     SpaceDynamicModule.init();
     SpaceVideoStatsModule.init();
     MillisecondsModule.init();
@@ -51,6 +48,24 @@ function initializeEnhancements(): void {
     FilterEngine.getInstance().onMutation(checkPlayer);
     // 就绪后页面可能已稳定，首次挂载不能再依赖下一次 DOM 变化。
     checkPlayer();
+}
+
+/** 先完成一次性设置迁移，再启动筛选与控件；其他增强模块不等待迁移。 */
+async function initializeFilters(): Promise<void> {
+    try {
+        const result = await sendExtensionMessage<{ success: boolean; error?: string }>({ action: 'initializeFilterSettings' });
+        extensionContext.assertActive();
+        if (!result.success) throw new Error(result.error || '初始化筛选设置失败');
+        ChargingBlockerModule.init();
+        DurationFilterModule.init();
+        InteractionFilterModule.init();
+        ResolutionFilterModule.init();
+        InlineFilterBarModule.init();
+    } catch (error) {
+        if (extensionContext.isInvalidationError(error)) return;
+        console.error('[Bilibili Enhancer] 启动筛选失败:', error);
+        showToast('筛选设置初始化失败，请刷新页面重试');
+    }
 }
 
 /** 仅在原生控制栏存在时挂载播放器工具，后续节点替换复用同一入口。 */

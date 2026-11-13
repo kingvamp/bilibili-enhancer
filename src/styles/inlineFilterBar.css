@@ -1,0 +1,191 @@
+/* 无外框的内嵌筛选条；与 InlineFilterBar、filterBarMount 配合，仅调整自身及紧邻列表间距。 */
+#bili-enhancer-filter-bar {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    margin: 8px 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text2, #61666d);
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.5;
+    text-align: left;
+    clear: both;
+}
+
+/* 投稿页原生列表有 30px 上边距；只在筛选条紧邻时压缩，不影响其他列表。 */
+.space-upload .video > #bili-enhancer-filter-bar[data-page="space-video"] + .video-body {
+    margin-top: 8px;
+}
+
+/* 宽页面单行排列；动态中列等窄容器保留按组换行，避免裁切控件。 */
+#bili-enhancer-filter-bar .bili-filter-fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    color: inherit;
+    font: inherit;
+}
+
+#bili-enhancer-filter-bar .bili-filter-group,
+#bili-enhancer-filter-bar .bili-filter-checks,
+#bili-enhancer-filter-bar .bili-filter-duration-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    min-width: 0;
+    max-width: 100%;
+}
+
+/* 浅底区分时长、充电与状态、分辨率；充电与状态共用同一底板。 */
+#bili-enhancer-filter-bar .bili-filter-group {
+    box-sizing: border-box;
+    min-height: 34px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    background: var(--bg2, #f6f7f8);
+}
+
+#bili-enhancer-filter-bar label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin: 0;
+    color: inherit;
+    font: inherit;
+    white-space: nowrap;
+}
+
+/* 标签和单位沿用页面字体，避免站点的通用 span 规则改变筛选条文字。 */
+#bili-enhancer-filter-bar span {
+    font: inherit;
+}
+
+#bili-enhancer-filter-bar .bili-filter-check,
+#bili-enhancer-filter-bar .bili-filter-title {
+    flex-shrink: 0;
+}
+
+/* 小标题与筛选项同排，保持页面字号，不另占标题行。 */
+#bili-enhancer-filter-bar .bili-filter-title {
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+#bili-enhancer-filter-bar input[type="checkbox"] {
+    appearance: auto;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    accent-color: var(--brand_blue, #00aeec);
+}
+
+#bili-enhancer-filter-bar .bili-filter-range,
+#bili-enhancer-filter-bar select,
+#bili-enhancer-filter-bar button {
+    box-sizing: border-box;
+    height: 26px;
+    border: 1px solid var(--line_regular, #e3e5e7);
+    border-radius: 4px;
+    padding: 2px 5px;
+    background: var(--bg1, #fff);
+    color: inherit;
+    font: inherit;
+}
+
+/* 投稿页会清除 select 的原生外观，局部恢复下拉箭头，保持各页一致。 */
+#bili-enhancer-filter-bar select {
+    appearance: auto;
+}
+
+/* 上下限合为一个输入区域，只展示一次单位；数字键盘和方向键仍沿用原生输入。 */
+#bili-enhancer-filter-bar .bili-filter-range {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+#bili-enhancer-filter-bar .bili-filter-range input {
+    box-sizing: border-box;
+    width: 48px;
+    min-width: 0;
+    height: 20px;
+    margin: 0;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 2px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: center;
+    appearance: textfield;
+}
+
+#bili-enhancer-filter-bar .bili-filter-range input::-webkit-inner-spin-button,
+#bili-enhancer-filter-bar .bili-filter-range input::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+}
+
+#bili-enhancer-filter-bar .bili-filter-range input::placeholder {
+    color: var(--text3, #9499a0);
+    opacity: 1;
+}
+
+#bili-enhancer-filter-bar button,
+#bili-enhancer-filter-bar select,
+#bili-enhancer-filter-bar .bili-filter-check {
+    cursor: pointer;
+}
+
+/* 固定容纳确认文案的宽度，二次点击确认时不推动相邻筛选组换行。 */
+#bili-enhancer-filter-bar .bili-filter-reset {
+    flex: 0 0 72px;
+    color: var(--text2, #61666d);
+}
+
+#bili-enhancer-filter-bar .bili-filter-reset:hover,
+#bili-enhancer-filter-bar .bili-filter-reset.bili-filter-confirming {
+    color: var(--brand_blue, #00aeec);
+    border-color: currentColor;
+}
+
+#bili-enhancer-filter-bar input:focus-visible,
+#bili-enhancer-filter-bar select:focus-visible,
+#bili-enhancer-filter-bar button:focus-visible {
+    outline: 2px solid var(--brand_blue, #00aeec);
+    outline-offset: 2px;
+}
+
+#bili-enhancer-filter-bar :disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+/* 正常状态不占空间，只有读取失败才展示错误，避免静默禁用。 */
+#bili-enhancer-filter-bar .bili-filter-error:not([hidden]) {
+    display: block;
+    margin-top: 4px;
+    color: var(--stress_red, #f85a54);
+}
+
+#bili-enhancer-filter-bar .bili-filter-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}

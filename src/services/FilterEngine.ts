@@ -1,5 +1,7 @@
 // 统一卡片身份、DOM 通知与多规则视觉效果，供筛选器和增强模块复用。
 import { SELECTORS } from '../constants/selectors';
+import { STORAGE_KEYS } from '../constants';
+import { FilterMode, readFilterMode } from '../constants/filters';
 import { extensionContext } from './extensionContext';
 import { findVideoCardWrapper, extractBvid, findCoverInElement, isInsideExcludedArea } from '../utils/dom';
 
@@ -7,17 +9,10 @@ import { findVideoCardWrapper, extractBvid, findCoverInElement, isInsideExcluded
  * Filter Engine Service
  * 
  * 统一管理视频卡片的过滤状态与视觉表现。
- * 支持多个过滤器（时长、充电、互动）共同决策，并按优先级应用样式。
+ * 各过滤器只报告条件是否命中，任一命中时应用唯一的共用处理方式。
  */
 
-export type FilterMode = 'off' | 'dim' | 'mask' | 'hide';
-
-const MODE_PRIORITY: Record<FilterMode, number> = {
-    'hide': 100,
-    'mask': 50,
-    'dim': 30,
-    'off': 0
-};
+type FilterId = 'duration' | 'charging' | 'interaction' | 'resolution';
 
 /** 引用本身表示一次卡片身份；同 BV 再次出现也可属于新的身份。 */
 export interface CardIdentity {
@@ -26,7 +21,7 @@ export interface CardIdentity {
 
 interface CardState {
     identity: CardIdentity;
-    filters: Map<string, FilterMode>;
+    filters: Map<FilterId, boolean>;
     currentMode: FilterMode;
     wrapper: HTMLElement | null;
     mask: HTMLElement | null;
@@ -40,9 +35,48 @@ export class FilterEngine {
     private mutationListeners: (() => void)[] = [];
     private scanTimeout: number | undefined;
     private scanStarted = false;
+    private mode: FilterMode | null = null;
 
     private constructor() {
         extensionContext.onInvalidated(() => this.stop());
+        this.observeMode();
+    }
+
+    /** 处理方式只在引擎读取一次；切换时重绘已有命中结果，不重新请求视频数据。 */
+    private observeMode(): void {
+        let changedDuringLoad = false;
+        const update = (value: unknown) => {
+            this.mode = readFilterMode(value);
+            this.flushMutations();
+            for (const [card, state] of this.states) {
+                if (!card.isConnected || isInsideExcludedArea(card)) {
+                    this.clearStyle(state);
+                    this.states.delete(card);
+                    continue;
+                }
+                // 切换效果前核对身份，不能重用上一视频的命中结果。
+                this.getIdentity(card);
+                this.recompute(card);
+            }
+        };
+        const onChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+            if (!extensionContext.isActive() || area !== 'sync' || !changes[STORAGE_KEYS.FILTER_MODE]) return;
+            changedDuringLoad = true;
+            try {
+                update(changes[STORAGE_KEYS.FILTER_MODE].newValue);
+            } catch (error) {
+                console.error('[FilterEngine] 更新筛选处理方式失败:', error);
+            }
+        };
+        chrome.storage.onChanged.addListener(onChanged);
+        extensionContext.onInvalidated(() => chrome.storage.onChanged.removeListener(onChanged));
+        void chrome.storage.sync.get(STORAGE_KEYS.FILTER_MODE).then(values => {
+            if (extensionContext.isActive() && !changedDuringLoad) update(values[STORAGE_KEYS.FILTER_MODE]);
+        }).catch(error => {
+            if (!extensionContext.isInvalidationError(error)) {
+                console.error('[FilterEngine] 读取筛选处理方式失败:', error);
+            }
+        });
     }
 
     /** 上下文失效后终止共享扫描，并释放旧任务和节点引用。 */
@@ -91,7 +125,8 @@ export class FilterEngine {
         this.observer.observe(document.body, {
             childList: true, subtree: true, characterData: true,
             attributes: true, attributeOldValue: true,
-            attributeFilter: ['href', 'data-key', 'class']
+            // 根节点完成站点接管时，也通知等待挂载的内嵌筛选条。
+            attributeFilter: ['href', 'data-key', 'class', SELECTORS.PAGE_LIFECYCLE.SSR_ATTRIBUTE]
         });
     }
 
@@ -102,7 +137,7 @@ export class FilterEngine {
             '.my-status-tag, .bili-res-badge, .bili-p-count, .bili-enhanced-marker, ' +
             '.gemini-charging-badge, .gemini-universal-mask, .gm-quick-fav-hover, ' +
             '.gm-toolbar-group, .bili-space-video-stats, .gemini-toast, ' +
-            '#gemini-floating-filter, #bili-ms-display, #bili-enhancer-toast-container, #bili-hover-preview'
+            '#bili-enhancer-filter-bar, #bili-ms-display, #bili-enhancer-toast-container, #bili-hover-preview'
         );
     }
 
@@ -180,9 +215,9 @@ export class FilterEngine {
     }
 
     /**
-     * 应用过滤规则
+     * 更新单条规则的命中结果，处理方式由引擎统一决定。
      */
-    public apply(card: HTMLElement, filterId: string, mode: FilterMode) {
+    public setMatch(card: HTMLElement, filterId: FilterId, matched: boolean) {
         if (!extensionContext.isActive()) return;
         this.getIdentity(card);
         const state = this.states.get(card)!;
@@ -192,7 +227,7 @@ export class FilterEngine {
             this.states.delete(card);
             return;
         }
-        state.filters.set(filterId, mode);
+        state.filters.set(filterId, matched);
         this.recompute(card);
     }
 
@@ -258,16 +293,9 @@ export class FilterEngine {
         const state = this.states.get(card);
         if (!state) return;
 
-        let maxPriority = -1;
-        let finalMode: FilterMode = 'off';
-
-        for (const mode of state.filters.values()) {
-            const priority = MODE_PRIORITY[mode];
-            if (priority > maxPriority) {
-                maxPriority = priority;
-                finalMode = mode;
-            }
-        }
+        const matched = Array.from(state.filters.values()).some(Boolean);
+        // 不处理时只移除视觉效果，保留命中结果供再次切换处理方式时使用。
+        const finalMode: FilterMode = matched && this.mode ? this.mode : 'off';
 
         const wrapperChanged = (finalMode === 'hide' || finalMode === 'dim') && state.wrapper !== findVideoCardWrapper(card);
         const maskMissing = finalMode === 'mask' && (!state.mask?.isConnected || !card.contains(state.mask));

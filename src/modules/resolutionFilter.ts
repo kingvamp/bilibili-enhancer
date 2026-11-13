@@ -16,20 +16,20 @@ const RESOLUTION_KEYS = [
     ['720P', STORAGE_KEYS.FILTER_RESOLUTION_720P],
     ['SD', STORAGE_KEYS.FILTER_RESOLUTION_SD]
 ] as const;
-const hiddenResolutions = new Set<string>();
+const selectedResolutions = new Set<string>();
 
 /** 查询视频清晰度，响应返回时使用最新设置并确认节点未被复用。 */
 function checkAndApply(card: HTMLElement, bvid: string | null) {
     const engine = FilterEngine.getInstance();
-    if (!bvid || hiddenResolutions.size === 0) {
-        engine.apply(card, 'resolution', 'off');
+    if (!bvid || selectedResolutions.size === 0) {
+        engine.setMatch(card, 'resolution', false);
         return;
     }
     const identity = engine.getIdentity(card);
     VideoDataCenter.getVideoInfo(bvid).then(info => {
         if (!engine.isCurrent(card, identity)) return;
-        const hidden = info?.resolution && hiddenResolutions.has(info.resolution.text.toUpperCase());
-        engine.apply(card, 'resolution', hidden ? 'hide' : 'off');
+        const matched = info?.resolution && selectedResolutions.has(info.resolution.text.toUpperCase());
+        engine.setMatch(card, 'resolution', !!matched);
     });
 }
 
@@ -47,7 +47,7 @@ export const ResolutionFilterModule: Module = {
                 return;
             }
             for (const [resolution, key] of RESOLUTION_KEYS) {
-                if (result[key]) hiddenResolutions.add(resolution);
+                if (result[key]) selectedResolutions.add(resolution);
             }
             engine.reprocess();
         });
@@ -57,8 +57,8 @@ export const ResolutionFilterModule: Module = {
             let changed = false;
             for (const [resolution, key] of RESOLUTION_KEYS) {
                 if (!changes[key]) continue;
-                if (changes[key].newValue) hiddenResolutions.add(resolution);
-                else hiddenResolutions.delete(resolution);
+                if (changes[key].newValue) selectedResolutions.add(resolution);
+                else selectedResolutions.delete(resolution);
                 changed = true;
             }
             if (changed) engine.reprocess();

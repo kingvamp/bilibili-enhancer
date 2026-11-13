@@ -20,13 +20,15 @@ export const STORAGE_KEYS = {
     THUMB_PCOUNT: 'enable_thumb_pcount',       // 开关：分P数
     THUMB_DOWNLOADED: 'enable_thumb_downloaded', // 开关：已下载角标
     THUMB_STYLE: 'thumb_status_style',         // 样式：'text' 或 'triangle'
-    HIDE_CHARGING: 'hide_charging_videos',      // 开关：屏蔽充电视频
+
+    // 所有筛选条件共用处理方式；充电条件只保存是否启用。
+    FILTER_MODE: 'video_filter_mode',          // 'hide' | 'dim' | 'mask' | 'off'
+    CHARGING_FILTER_ENABLE: 'enable_charging_filter',
     
     // === 新增：时长筛选相关 ===
     DURATION_FILTER_ENABLE: 'enable_duration_filter',
     DURATION_FILTER_MIN: 'duration_filter_min',
     DURATION_FILTER_MAX: 'duration_filter_max',
-    DURATION_FILTER_MODE: 'duration_filter_mode', // 'hide' | 'dim'
 
     // === 新增：一键收藏相关 ===
     ONE_CLICK_FAVORITE: 'enable_one_click_favorite', // 开关：一键收藏
@@ -36,10 +38,6 @@ export const STORAGE_KEYS = {
     FILTER_LIKED: 'filter_liked_videos',      // 过滤已点赞
     FILTER_FAVORITED: 'filter_favorited_videos', // 过滤已收藏
     FILTER_DOWNLOADED: 'filter_downloaded_videos', // 过滤已下载
-    FILTER_PANEL_EXPANDED: 'filter_panel_expanded', // 筛选面板展开状态
-    FILTER_PANEL_X: 'filter_panel_x',               // 悬浮面板X百分比坐标
-    FILTER_PANEL_Y: 'filter_panel_y',               // 悬浮面板Y百分比坐标
-    FILTER_PANEL_ALIGNMENT: 'filter_panel_alignment', // 与坐标一起保存，保证展开面板恢复位置
 
     // === 新增：分辨率过滤相关 ===
     FILTER_RESOLUTION_8K: 'filter_res_8k',

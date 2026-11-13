@@ -1,5 +1,6 @@
 // 后台请求代理；关注列表与下载历史统一提交，界面通过存储变更读取结果。
 import { syncFollowList } from './services/followList';
+import { initializeFilterSettings } from './services/filterSettingsMigration';
 
 let historyOperations: Promise<void> = Promise.resolve();
 let historySync: Promise<string[]> | null = null;
@@ -43,6 +44,15 @@ function clearDownloadHistory(): Promise<string[]> {
 }
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    // 旧设置只在后台迁移一次，防止多个新页面同时初始化覆盖用户选择。
+    if (request.action === 'initializeFilterSettings') {
+        initializeFilterSettings().then(() => sendResponse({ success: true })).catch(error => {
+            console.error('[Background] 初始化筛选设置失败:', error);
+            sendResponse({ success: false, error: String(error) });
+        });
+        return true;
+    }
+
     // 视频信息、封面及充电识别共用详情请求，保留登录凭据和风控信号。
     if (request.action === 'fetchVideoInfo') {
         const url = `https://api.bilibili.com/x/web-interface/view?bvid=${request.bvid}`;

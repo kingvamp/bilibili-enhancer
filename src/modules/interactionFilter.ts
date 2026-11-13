@@ -27,24 +27,24 @@ function checkAndApply(card: HTMLElement, bvid: string | null) {
     const engine = FilterEngine.getInstance();
     const history = DownloadHistoryService.getInstance();
     if (!bvid) {
-        engine.apply(card, 'interaction', 'off');
+        engine.setMatch(card, 'interaction', false);
         return;
     }
     const identity = engine.getIdentity(card);
     if (settings.filterDownloaded && history.has(bvid)) {
-        engine.apply(card, 'interaction', 'hide');
+        engine.setMatch(card, 'interaction', true);
         return;
     }
     if (!settings.filterLiked && !settings.filterFavorited) {
-        engine.apply(card, 'interaction', 'off');
+        engine.setMatch(card, 'interaction', false);
         return;
     }
     VideoDataCenter.getVideoRelation(bvid).then(relation => {
         if (!engine.isCurrent(card, identity)) return;
         // 请求期间下载历史或开关可能变化，写入时统一按最新状态计算。
-        const hidden = (settings.filterDownloaded && history.has(bvid)) ||
+        const matched = (settings.filterDownloaded && history.has(bvid)) ||
             (settings.filterLiked && relation?.like) || (settings.filterFavorited && relation?.fav);
-        engine.apply(card, 'interaction', hidden ? 'hide' : 'off');
+        engine.setMatch(card, 'interaction', !!matched);
     });
 }
 

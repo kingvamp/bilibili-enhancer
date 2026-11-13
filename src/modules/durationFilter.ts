@@ -15,14 +15,12 @@ interface FilterSettings {
     enabled: boolean;
     min: number; // seconds
     max: number; // seconds (0 means no limit)
-    mode: 'hide' | 'dim';
 }
 
 let settings: FilterSettings = {
     enabled: false,
     min: 0,
-    max: 0,
-    mode: 'hide'
+    max: 0
 };
 
 /**
@@ -46,7 +44,7 @@ function parseDuration(text: string): number {
 
 function checkAndApply(card: HTMLElement): void {
     if (!settings.enabled) {
-        FilterEngine.getInstance().apply(card, 'duration', 'off');
+        FilterEngine.getInstance().setMatch(card, 'duration', false);
         return;
     }
 
@@ -76,10 +74,10 @@ function checkAndApply(card: HTMLElement): void {
         const isFiltered = (settings.min > 0 && seconds < settings.min) || 
                           (settings.max > 0 && seconds > settings.max);
         
-        FilterEngine.getInstance().apply(card, 'duration', isFiltered ? settings.mode : 'off');
+        FilterEngine.getInstance().setMatch(card, 'duration', isFiltered);
     } else {
-        // 节点复用或时长尚未加载时，不能保留上一轮时长的隐藏效果。
-        FilterEngine.getInstance().apply(card, 'duration', 'off');
+        // 节点复用或时长尚未加载时，不能保留上一轮时长的筛选结果。
+        FilterEngine.getInstance().setMatch(card, 'duration', false);
     }
 }
 
@@ -92,8 +90,7 @@ export const DurationFilterModule: Module = {
         chrome.storage.sync.get([
             STORAGE_KEYS.DURATION_FILTER_ENABLE,
             STORAGE_KEYS.DURATION_FILTER_MIN,
-            STORAGE_KEYS.DURATION_FILTER_MAX,
-            STORAGE_KEYS.DURATION_FILTER_MODE
+            STORAGE_KEYS.DURATION_FILTER_MAX
         ], (result) => {
             const error = chrome.runtime.lastError;
             if (!extensionContext.isActive() || (error && extensionContext.isInvalidationError(error))) return;
@@ -104,7 +101,6 @@ export const DurationFilterModule: Module = {
             settings.enabled = !!result[STORAGE_KEYS.DURATION_FILTER_ENABLE];
             settings.min = (result[STORAGE_KEYS.DURATION_FILTER_MIN] as number) || 0;
             settings.max = (result[STORAGE_KEYS.DURATION_FILTER_MAX] as number) || 0;
-            settings.mode = (result[STORAGE_KEYS.DURATION_FILTER_MODE] as 'hide' | 'dim') || 'hide';
 
             engine.reprocess();
         });
@@ -123,10 +119,6 @@ export const DurationFilterModule: Module = {
             }
             if (changes[STORAGE_KEYS.DURATION_FILTER_MAX]) {
                 settings.max = (changes[STORAGE_KEYS.DURATION_FILTER_MAX].newValue as number) || 0;
-                changed = true;
-            }
-            if (changes[STORAGE_KEYS.DURATION_FILTER_MODE]) {
-                settings.mode = (changes[STORAGE_KEYS.DURATION_FILTER_MODE].newValue as 'hide' | 'dim') || 'hide';
                 changed = true;
             }
 

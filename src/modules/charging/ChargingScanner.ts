@@ -1,10 +1,10 @@
 /**
  * 充电视频扫描器：接收 FilterEngine 的卡片和 BV 号，进入视口后限流查询。
- * 设置切换沿用现有观察器及请求队列，查询完成时应用最新模式。
+ * 开关切换沿用现有观察器及请求队列，查询完成时报告最新条件的命中结果。
  */
 import { ChargingService } from './ChargingService';
 import { ChargingUI } from './ChargingUI';
-import { CardIdentity, FilterEngine, FilterMode } from '../../services/FilterEngine';
+import { CardIdentity, FilterEngine } from '../../services/FilterEngine';
 import { extensionContext } from '../../services/extensionContext';
 
 const MAX_CONCURRENT = 4;
@@ -21,7 +21,7 @@ export class ChargingScanner {
   private activeRequests = 0;
   private viewportObserver: IntersectionObserver;
   private pendingCards = new WeakMap<HTMLElement, PendingCard>();
-  private mode: FilterMode = 'off';
+  private enabled = false;
   private identities = new WeakMap<HTMLElement, CardIdentity>();
 
   constructor(private service: ChargingService, private ui: ChargingUI) {
@@ -52,10 +52,10 @@ export class ChargingScanner {
     });
   }
 
-  /** 更新后续扫描和在途请求使用的视觉模式。 */
-  public updateMode(newMode: FilterMode) {
+  /** 更新后续扫描和在途请求使用的充电筛选开关。 */
+  public updateEnabled(enabled: boolean) {
     if (!extensionContext.isActive()) return;
-    this.mode = newMode;
+    this.enabled = enabled;
   }
 
   /** 订阅共享扫描器；模块初始化时调用一次。 */
@@ -93,13 +93,10 @@ export class ChargingScanner {
     this.viewportObserver.observe(card);
   }
 
-  /** 统一按当前模式展示已确认的充电视频。 */
+  /** 报告已确认充电视频的命中结果；关闭筛选时保留原有充电角标。 */
   private applyCharging(card: HTMLElement) {
-    if (this.mode === 'off') {
-      this.ui.applyBadge(card);
-    } else {
-      this.ui.applyVisuals(card, this.mode);
-    }
+    this.ui.applyFilter(card, this.enabled);
+    if (!this.enabled) this.ui.applyBadge(card);
   }
 
   /** 限制并发，风控期间停止新请求；失败结果不标记为非充电。 */

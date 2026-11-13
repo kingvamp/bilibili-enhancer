@@ -1,4 +1,4 @@
-import { FilterEngine, FilterMode } from '../../services/FilterEngine';
+import { FilterEngine } from '../../services/FilterEngine';
 import { SELECTORS } from '../../constants/selectors';
 import { findCoverInElement } from '../../utils/dom';
 import { StyleManager } from '../../utils/style';
@@ -49,10 +49,10 @@ export class ChargingUI {
   }
 
   /**
-   * 通过共享过滤器应用充电视频的视觉模式。
+   * 报告充电筛选是否命中，视觉效果由共享引擎决定。
    */
-  public applyVisuals(card: HTMLElement, mode: FilterMode): void {
-    FilterEngine.getInstance().apply(card, 'charging', mode);
+  public applyFilter(card: HTMLElement, matched: boolean): void {
+    FilterEngine.getInstance().setMatch(card, 'charging', matched);
   }
 
   /**
@@ -76,13 +76,13 @@ export class ChargingUI {
 
   /** 清除已确认非充电视频的过滤效果。 */
   public markSafe(card: HTMLElement): void {
-    FilterEngine.getInstance().apply(card, 'charging', 'off');
+    FilterEngine.getInstance().setMatch(card, 'charging', false);
   }
 
-  /** 模式切换时清除共享扫描范围内的旧效果，再由扫描器重新应用。 */
+  /** 开关切换时清除共享扫描范围内的旧命中和角标，再由扫描器重新应用。 */
   public clearVisuals(): void {
     document.querySelectorAll<HTMLElement>(SELECTORS.VIDEO_CARD.ENTITY.join(', ')).forEach(el => {
-        FilterEngine.getInstance().apply(el, 'charging', 'off');
+        FilterEngine.getInstance().setMatch(el, 'charging', false);
         const badge = el.querySelector('.gemini-charging-badge');
         if (badge) badge.remove();
     });
