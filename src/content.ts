@@ -5,6 +5,7 @@ import { MillisecondsModule } from './modules/milliseconds';
 import { CoverPreviewModule } from './modules/coverPreview';
 import { HighlightFollowedModule } from './modules/highlightFollowed';
 import { CoverDownloadModule } from './modules/coverDownload';
+import { SubtitleDownloadModule } from './modules/subtitleDownload';
 import { ThumbnailEnhancerModule } from './modules/thumbnailEnhancer';
 import { VideoDownloadModule } from './modules/downloadVideo';
 import { ChargingBlockerModule } from './modules/chargingBlocker';
@@ -39,6 +40,7 @@ function initializeEnhancements(): void {
     const toolbarTimer = window.setTimeout(() => {
         if (!extensionContext.isActive()) return;
         CoverDownloadModule.init();
+        SubtitleDownloadModule.init();
         VideoDownloadModule.init();
         ToolbarManager.getInstance().startObserver();
     }, 2000);

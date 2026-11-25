@@ -26,10 +26,11 @@
 > | :---: | :---: | :---: |
 > | <img src="docs/images/thumbnail-enhancer1.png" width="100%" /> | <img src="docs/images/thumbnail-enhancer2.png" width="100%" /> |<img src="docs/images/thumbnail-enhancer-TJ.png" width="100%" /> |
 
-### 2. 📥 封面预览与下载
+### 2. 📥 封面预览与下载 & 字幕下载
 * **悬停预览**：在任意视频列表，鼠标指向封面即可在左侧浮现高清大图。
-* **一键下载**：在视频播放页工具栏新增 **“封面”** 按钮，点击即可下载高清原图（自动命名）。
+* **一键下载封面**：在视频播放页工具栏新增 **“封面”** 按钮，点击即可下载高清原图（自动命名）。
 * **尺寸统一**：支持 **小/中/大** 三种尺寸设置，预览和下载体验高度统一。
+* **播放页字幕下载**：在播放页工具栏新增 **“字幕”** 按钮（覆盖普通视频/多 P、列表播放页及番剧播放页，范围与封面下载一致）。点击后按需拉取当前分 P / 剧集的外挂 CC 字幕与 AI 字幕列表，在浮层中选择具体语言轨道并直接导出 **SRT**（标准时间轴）或 **TXT**（逐行纯文本）。未登录或无可用字幕时明确提示。
 
 > **效果预览：**
 >
@@ -149,6 +150,11 @@ npm run build
 - 详细模块职责及调用关系见 [ARCHITECTURE.md](ARCHITECTURE.md)。本轮不新增依赖、不更改构建命令。
 
 ## 🔍 搜索记录
+
+### 2026-11-25 播放页字幕下载（WBI 签名与字幕接口）
+- 搜索主题：GitHub `SocialSisterYi/bilibili-API-collect` WBI 签名与 `/x/player/wbi/v2`、`pgc/view/web/season`、`aisubtitle.hdslb.com` 字幕拉取规范，以及 Skills.sh Bilibili 字幕方案。
+- 调研结论：Skills.sh 相关方案依赖外部 CLI（BBDown），不符合插件内直接下载需求；GitHub 开源实践明确指出旧版无签名 `/x/player/v2` 易返回空或错位字幕，应采用带登录凭据和 WBI 签名的 `/x/player/wbi/v2`，并按分 P/剧集传入准确 `aid`、`cid`（番剧附带 `ep_id`）。
+- 实现决定：不新增扩展权限与 npm 运行时依赖，采用纯 TypeScript RFC 1321 MD5（`src/utils/md5.ts`）+ 按 UTC+8 自然日缓存的 WBI 签名（`src/services/wbi.ts`），在内容脚本直接沿用页面原生 Origin/Referer/Cookie 请求接口并拉取 `*.hdslb.com` 字幕 JSON，本地转换 SRT 与纯文本 TXT 下载。
 
 ### 2026-11-13 内嵌视频筛选条
 - 复用 2026-11-02 页面 DOM 挂载方案及现有 FilterEngine／存储通知，不新增依赖。

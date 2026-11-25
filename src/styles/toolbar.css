@@ -46,3 +46,165 @@
 .gm-item-active {
     color: #00AEEC !important;
 }
+
+/* 字幕下载按钮文案 */
+.gm-subtitle-text {
+    padding-top: 2px;
+    min-width: 28px;
+}
+
+/* 字幕轨道与格式选择浮层（优先复用 B 站主题变量，原生适配浅色与暗黑主题） */
+.gm-subtitle-popover {
+    position: fixed;
+    z-index: 2147483647;
+    min-width: 260px;
+    max-width: 360px;
+    background: var(--bg1, #fff);
+    color: var(--text1, #18191c);
+    border: 1px solid var(--line_regular, #e3e5e7);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.4;
+    overflow: hidden;
+    box-sizing: border-box;
+}
+
+.gm-subtitle-popover-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line_light, #f1f2f3);
+}
+
+.gm-subtitle-popover-title-wrap {
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+}
+
+.gm-subtitle-popover-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text1, #18191c);
+    flex-shrink: 0;
+}
+
+.gm-subtitle-popover-part {
+    font-size: 12px;
+    color: var(--text3, #9499a0);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.gm-subtitle-popover-close {
+    border: none;
+    background: transparent;
+    color: var(--text3, #9499a0);
+    font-size: 16px;
+    line-height: 1;
+    padding: 2px 4px;
+    cursor: pointer;
+    border-radius: 4px;
+    flex-shrink: 0;
+}
+
+.gm-subtitle-popover-close:hover {
+    color: var(--text1, #18191c);
+    background: var(--bg2, #f1f2f3);
+}
+
+.gm-subtitle-popover-list {
+    max-height: 260px;
+    overflow-y: auto;
+    padding: 6px 0;
+}
+
+.gm-subtitle-track-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 12px;
+}
+
+.gm-subtitle-track-row:hover {
+    background: var(--bg2, #f6f7f8);
+}
+
+.gm-subtitle-track-label {
+    min-width: 0;
+    flex: 1;
+    color: var(--text1, #18191c);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.gm-subtitle-track-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.gm-subtitle-format-btn {
+    border: 1px solid var(--line_regular, #d9dde2);
+    background: var(--bg1, #fff);
+    color: var(--text2, #61666d);
+    border-radius: 4px;
+    padding: 3px 8px;
+    min-width: 40px;
+    font-size: 12px;
+    line-height: 1.3;
+    cursor: pointer;
+    transition: color 0.15s, border-color 0.15s, background-color 0.15s;
+}
+
+.gm-subtitle-format-btn:hover:not(:disabled) {
+    color: var(--brand_blue, #00AEEC);
+    border-color: var(--brand_blue, #00AEEC);
+    background: rgba(0, 174, 236, 0.08);
+}
+
+.gm-subtitle-format-btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+/* 适配 B 站暗黑模式 */
+[data-theme='dark'] .gm-subtitle-popover {
+    background: var(--bg1, #242529);
+    color: var(--text1, #e7e9eb);
+    border-color: var(--line_regular, #3a3d45);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme='dark'] .gm-subtitle-popover-header {
+    border-bottom-color: var(--line_light, #34373e);
+}
+
+[data-theme='dark'] .gm-subtitle-popover-close:hover {
+    background: var(--bg2, #34373e);
+}
+
+[data-theme='dark'] .gm-subtitle-track-row:hover {
+    background: var(--bg2, #2f3137);
+}
+
+[data-theme='dark'] .gm-subtitle-format-btn {
+    background: var(--bg2, #2d3036);
+    border-color: var(--line_regular, #464a54);
+    color: var(--text2, #c9cdd4);
+}
+
+[data-theme='dark'] .gm-subtitle-format-btn:hover:not(:disabled) {
+    color: var(--brand_blue, #00AEEC);
+    border-color: var(--brand_blue, #00AEEC);
+    background: rgba(0, 174, 236, 0.14);
+}

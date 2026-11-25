@@ -54,6 +54,10 @@ export const DOM_IDS = {
     COVER_DOWNLOAD_BTN: 'bili-cover-download-btn-integrated',
     // 封面预览图
     COVER_PREVIEW_IMG: 'bili-cover-preview-img',
+    // 字幕下载按钮
+    SUBTITLE_DOWNLOAD_BTN: 'bili-subtitle-download-btn',
+    // 字幕轨道选择浮层
+    SUBTITLE_POPOVER: 'bili-subtitle-popover',
     // 视频下载按钮
     VIDEO_DOWNLOAD_BTN: 'bili-video-download-btn-ffmpeg',
     // 截图按钮
@@ -67,4 +71,13 @@ export const DOM_IDS = {
     TOAST: 'bili-enhancer-toast',
     // 悬浮预览框
     HOVER_PREVIEW: 'bili-hover-preview'
+};
+
+// B 站接口与域名配置，集中管理避免分散硬编码。
+export const BILIBILI_API = {
+    NAV: 'https://api.bilibili.com/x/web-interface/nav',
+    VIDEO_VIEW: 'https://api.bilibili.com/x/web-interface/view',
+    PGC_SEASON: 'https://api.bilibili.com/pgc/view/web/season',
+    PLAYER_WBI_V2: 'https://api.bilibili.com/x/player/wbi/v2',
+    SUBTITLE_ALLOWED_HOSTS: ['hdslb.com', 'bilibili.com'] as readonly string[]
 };
