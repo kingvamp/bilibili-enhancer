@@ -75,6 +75,7 @@ export const DOM_IDS = {
 
 // B 站接口与域名配置，集中管理避免分散硬编码。
 export const BILIBILI_API = {
+    FAVORITE_FOLDERS: 'https://api.bilibili.com/x/v3/fav/folder/created/list-all',
     WATCH_LATER: 'https://api.bilibili.com/x/v2/history/toview',
     NAV: 'https://api.bilibili.com/x/web-interface/nav',
     VIDEO_VIEW: 'https://api.bilibili.com/x/web-interface/view',

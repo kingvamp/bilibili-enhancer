@@ -18,6 +18,7 @@ import { SpaceDynamicModule } from './modules/SpaceDynamicModule';
 import { SpaceVideoStatsModule } from './modules/SpaceVideoStats';
 import { FilterEngine } from './services/FilterEngine';
 import { ToolbarManager } from './services/toolbarManager';
+import { FavoriteService } from './services/favorite';
 import { BILIBILI_API } from './constants';
 import { SELECTORS } from './constants/selectors';
 import { extensionContext, sendExtensionMessage } from './services/extensionContext';
@@ -52,6 +53,37 @@ async function refreshWatchLaterCount(): Promise<void> {
     });
 }
 
+/** 在原生收藏图标容器内挂载角标，保留站点的弹窗和链接。 */
+let favoriteRequest = 0;
+async function refreshFavoriteCount(): Promise<void> {
+    if (!extensionContext.isActive() || document.hidden || !document.querySelector('.be-favorite-count')) return;
+    const request = ++favoriteRequest;
+    let count = 0;
+    try {
+        count = await FavoriteService.getInstance().getDefaultFolderCount();
+    } catch (error) {
+        if (!extensionContext.isActive()) return;
+        console.warn('[Bilibili Enhancer] 获取默认收藏夹数量失败', error);
+    }
+    if (request !== favoriteRequest || !extensionContext.isActive()) return;
+    document.querySelectorAll<HTMLElement>('.be-favorite-count').forEach(badge => {
+        badge.textContent = count ? String(count) : '';
+        badge.hidden = !count;
+    });
+}
+
+function ensureFavoriteBadge(): void {
+    document.querySelectorAll<HTMLElement>('a[data-header-fav-entry] > .trigger-icon-wrap').forEach(wrap => {
+        if (wrap.querySelector('.be-favorite-count')) return;
+        const badge = document.createElement('span');
+        badge.className = 'be-favorite-count';
+        badge.hidden = true;
+        wrap.append(badge);
+        wrap.addEventListener('mouseenter', refreshFavoriteCount, { signal: extensionContext.signal });
+        void refreshFavoriteCount();
+    });
+}
+
 /** 复用动态入口的布局类，独立创建链接，避免继承弹窗及埋点。 */
 function ensureWatchLaterEntry(): void {
     document.querySelectorAll<HTMLElement>('.right-entry__main > .right-entry__item').forEach(item => {
@@ -73,7 +105,7 @@ function ensureWatchLaterEntry(): void {
         link.innerHTML = `<span style="position:relative;display:inline-flex"><svg class="trigger-icon" width="22" height="22" viewBox="0 0 24 24"
             fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9.5"/><path d="M10 8l6 4-6 4z"/>
-        </svg><span hidden class="be-watch-later-count" style="position:absolute;top:-5px;left:60%;min-width:16px;box-sizing:border-box;padding:0 4px;border-radius:10px;background:#fa5a57;color:white;font:500 12px/16px Arial;text-align:center;pointer-events:none"></span></span><span class="trigger-text">稍后再看</span>`;
+        </svg><span hidden class="be-watch-later-count"></span></span><span class="trigger-text">稍后再看</span>`;
         link.addEventListener('mouseenter', refreshWatchLaterCount, { signal: extensionContext.signal });
         entry.append(link);
         item.after(entry);
@@ -112,6 +144,10 @@ function initializeEnhancements(): void {
     FilterEngine.getInstance().onMutation(ensureWatchLaterEntry);
     document.addEventListener('visibilitychange', refreshWatchLaterCount, { signal: extensionContext.signal });
     ensureWatchLaterEntry();
+    FilterEngine.getInstance().onMutation(ensureFavoriteBadge);
+    document.addEventListener('visibilitychange', refreshFavoriteCount, { signal: extensionContext.signal });
+    extensionContext.onInvalidated(FavoriteService.getInstance().subscribe(refreshFavoriteCount));
+    ensureFavoriteBadge();
 }
 
 /** 先完成一次性设置迁移，再启动筛选与控件；其他增强模块不等待迁移。 */

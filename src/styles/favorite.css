@@ -28,3 +28,22 @@
 
 /* 成功状态 */
 .gm-fav-success { color: #00AEEC !important; }
+
+/* 顶栏两个数量角标共用布局，不拦截原生入口的鼠标事件。 */
+a[data-header-fav-entry] > .trigger-icon-wrap { position: relative; }
+.be-watch-later-count, .be-favorite-count {
+    position: absolute;
+    top: -5px;
+    left: 60%;
+    min-width: 16px;
+    box-sizing: border-box;
+    padding: 0 4px;
+    border-radius: 10px;
+    background: #fa5a57;
+    color: white;
+    font: 500 12px/16px Arial;
+    text-align: center;
+    pointer-events: none;
+}
+
+.be-watch-later-count[hidden], .be-favorite-count[hidden] { display: none; }

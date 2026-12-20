@@ -1,5 +1,5 @@
 // 统一执行快捷收藏，并通过 DataCenter 和订阅事件同步卡片及播放页状态。
-import { STORAGE_KEYS } from '../constants';
+import { BILIBILI_API, STORAGE_KEYS } from '../constants';
 import { VideoDataCenter } from './DataCenter';
 import { bvToAv } from '../bilibili';
 import { extensionContext } from './extensionContext';
@@ -36,6 +36,37 @@ export class FavoriteService {
         return FavoriteService.instance;
     }
 
+    /** 数量与快捷收藏共用当前账号的列表请求，角标只统计默认收藏夹。 */
+    private async fetchFolders(): Promise<{id: number; title: string; media_count: number}[]> {
+        extensionContext.assertActive();
+        const get = async (url: string) => {
+            const response = await fetch(url, {
+                credentials: 'include', cache: 'no-store', signal: extensionContext.signal
+            });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const result = await response.json();
+            extensionContext.assertActive();
+            if (result.code === -101) return null;
+            if (result.code !== 0 || !result.data) throw new Error('收藏接口异常 ' + result.code);
+            return result.data;
+        };
+        const nav = await get(BILIBILI_API.NAV);
+        if (!nav?.isLogin) return [];
+        const data = await get(BILIBILI_API.FAVORITE_FOLDERS + '?up_mid=' + nav.mid + '&type=2');
+        if (!data) return [];
+        if (!Array.isArray(data.list)) throw new Error('收藏夹列表格式错误');
+        return data.list;
+    }
+
+    public async getDefaultFolderCount(): Promise<number> {
+        const folder = (await this.fetchFolders()).find(f => f.title === '默认收藏夹');
+        if (!folder) return 0;
+        if (!Number.isSafeInteger(folder.media_count) || folder.media_count < 0) {
+            throw new Error('默认收藏夹数量无效');
+        }
+        return folder.media_count;
+    }
+
     public getCsrf(): string | undefined {
         return (document.cookie.match(/bili_jct=([^;]+)/) || [])[1];
     }
@@ -48,23 +79,9 @@ export class FavoriteService {
         if (this.defaultFolderId) return this.defaultFolderId;
 
         try {
-            const navRes = await fetch('https://api.bilibili.com/x/web-interface/nav', {
-                credentials: 'include', signal: extensionContext.signal
-            });
-            const navData = await navRes.json();
-            extensionContext.assertActive();
-            if (navData.code !== 0 || !navData.data || !navData.data.isLogin) {
-                return null;
-            }
-
-            const upMid = navData.data.mid;
-            const url = `https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=${upMid}&type=2`;
-            const listRes = await fetch(url, { credentials: 'include', signal: extensionContext.signal });
-            const data = await listRes.json();
-            extensionContext.assertActive();
-
-            if (data.code === 0 && data.data && data.data.list) {
-                const defaultFolder = data.data.list.find((f: any) => f.title === '默认收藏夹') || data.data.list[0];
+            const folders = await this.fetchFolders();
+            if (folders.length) {
+                const defaultFolder = folders.find(f => f.title === '默认收藏夹') || folders[0];
                 if (defaultFolder) {
                     this.defaultFolderId = defaultFolder.id.toString();
                     chrome.storage.local.set({ [STORAGE_KEYS.DEFAULT_FAV_FOLDER_ID]: this.defaultFolderId }).catch(error => {
