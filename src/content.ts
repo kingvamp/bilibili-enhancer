@@ -24,23 +24,26 @@ import { showToast } from './utils/toast';
 
 /** 复用动态入口的布局类，独立创建链接，避免继承弹窗及埋点。 */
 function ensureWatchLaterEntry(): void {
-    document.querySelectorAll<HTMLAnchorElement>('.right-entry > li a[href]').forEach(dynamic => {
-        if (dynamic.hostname !== 't.bilibili.com' || dynamic.pathname !== '/') return;
-        const item = dynamic.closest('.right-entry > li');
-        if (!item || item.parentElement?.querySelector(':scope > .be-watch-later')) return;
+    document.querySelectorAll<HTMLElement>('.right-entry__main > .right-entry__item').forEach(item => {
+        const dynamic = item.querySelector<HTMLAnchorElement>('a.right-entry__item-trigger[href*="//t.bilibili.com/"]');
+        if (!dynamic || item.nextElementSibling?.classList.contains('be-watch-later')) return;
 
-        const entry = document.createElement('li');
-        entry.className = 'be-watch-later';
+        // 保留顶栏的 Vue 样式作用域，避免复制动态组件的事件与角标。
+        const entry = document.createElement('div');
+        entry.className = 'right-entry__item be-watch-later';
+        for (const name of item.getAttributeNames()) {
+            if (name.startsWith('data-v-')) entry.setAttribute(name, '');
+        }
         const link = document.createElement('a');
         link.className = dynamic.className;
         link.href = 'https://www.bilibili.com/watchlater/list';
         link.target = '_blank';
         link.rel = 'noopener';
         link.style.whiteSpace = 'nowrap';
-        link.innerHTML = `<svg class="right-entry-icon" width="22" height="22" viewBox="0 0 24 24"
+        link.innerHTML = `<svg class="trigger-icon" width="22" height="22" viewBox="0 0 24 24"
             fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9.5"/><path d="M10 8l6 4-6 4z"/>
-        </svg><span class="right-entry-text">稍后再看</span>`;
+        </svg><span class="trigger-text">稍后再看</span>`;
         entry.append(link);
         item.after(entry);
     });
