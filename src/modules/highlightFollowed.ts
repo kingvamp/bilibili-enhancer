@@ -57,7 +57,7 @@ function highlight(): void {
     );
     for (const element of links) {
         const uid = element instanceof HTMLAnchorElement ? extractUid(element.href) : null;
-        const followed = isRunning && uid !== null && followSet.has(uid);
+        const followed = isRunning && uid !== null && followSet.has(uid) && !element.closest(SELECTORS.DYNAMIC_PANEL);
         const hasImage = !!element.querySelector('img');
         setHighlightClass(element, 'bili-followed-avatar', followed && hasImage);
         setHighlightClass(element, 'bili-followed-user', followed && !hasImage &&

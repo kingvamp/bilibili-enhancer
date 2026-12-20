@@ -1,4 +1,5 @@
 // 固定的下载、互动和视频信息角标，由 ThumbnailRenderer 按优先级调用。
+import { SELECTORS } from '../../constants/selectors';
 import { FilterEngine } from '../../services/FilterEngine';
 import { VideoDataCenter } from '../../services/DataCenter';
 import { DownloadHistoryService } from '../../services/downloadHistory';
@@ -47,8 +48,9 @@ export async function renderStatusBadge(target: ThumbnailTarget, settings: Thumb
     }
 
     let type: 'fav' | 'like' | null = null;
-    if (data.fav && !isFavoritePage()) type = 'fav';
-    else if (data.like) type = 'like';
+    const inPanel = element.matches(SELECTORS.DYNAMIC_VIDEO);
+    if (data.fav && (inPanel || !isFavoritePage())) type = 'fav';
+    else if (!inPanel && data.like) type = 'like';
 
     container.querySelectorAll('.my-status-tag:not(.tag-downloaded)').forEach(el => el.remove());
     if (type && element.dataset.showBadge === 'true') {
@@ -66,7 +68,7 @@ export async function renderStatusBadge(target: ThumbnailTarget, settings: Thumb
 /** 从统一数据中心获取视频信息，渲染分辨率与分 P 数，不再重复缓存。 */
 export async function renderInfoBadges(target: ThumbnailTarget, settings: ThumbnailSettings) {
     const { element, bvid, container } = target;
-    if (!settings.enableRes && !settings.enablePCount) return;
+    if (element.matches(SELECTORS.DYNAMIC_VIDEO) || (!settings.enableRes && !settings.enablePCount)) return;
 
     const data = await VideoDataCenter.getVideoInfo(bvid);
     if (!data || !isCurrentTarget(target) || (!settings.enableRes && !settings.enablePCount) ||

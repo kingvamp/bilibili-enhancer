@@ -1,4 +1,10 @@
+// 页面结构选择器，供扫描、过滤与高亮模块共用。
+const dynamicPanel = '.dynamic-panel-popover';
+
 export const SELECTORS = {
+    DYNAMIC_PANEL: dynamicPanel,
+    // 只识别整行视频链接，避免内层封面链接重复参与扫描。
+    DYNAMIC_VIDEO: `${dynamicPanel} a[data-mod="top_right_bar_window_dynamic"]:is([href*="/video/BV"], [href*="bvid=BV"])`,
     // 播放页 Vue 首次挂载前的服务端根节点；挂载时由站点移除标记。
     PAGE_LIFECYCLE: {
         ROOT: '#app',
@@ -64,6 +70,7 @@ export const SELECTORS = {
             '.tit',
             '.video-title',
             '.video-title-href',
+            `${dynamicPanel} .title-text`,
             'h3'
         ],
         // 封面图选择器 (优先匹配容器类，避免直接匹配 img)
@@ -125,7 +132,7 @@ export const SELECTORS = {
         VIDEO_LINK: 'a[href*="/video/BV"], a[href*="bvid=BV"]',
         // 带有 BV 号数据的元素 (如稍后再玩列表)
         DATA_KEY_BV: '[data-key^="BV"]',
-        // 需要排除扫描的区域 (即：完全不可能包含感兴趣视频链接的区域，如导航栏、弹窗、头部)
+        // 需要排除扫描的区域 (即：默认跳过的区域，如导航栏、弹窗、头部)
         EXCLUDED_AREAS: [
             '.bili-header',
             '.mini-header',

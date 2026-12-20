@@ -18,6 +18,7 @@ export function extractBvid(url: string | null): string | null {
  * 向上寻找最近的视频卡片容器
  */
 export function findClosestVideoCard(element: HTMLElement): HTMLElement | null {
+    if (element.matches(SELECTORS.DYNAMIC_VIDEO)) return element;
     const list = [...SELECTORS.VIDEO_CARD.ENTITY, ...SELECTORS.VIDEO_CARD.ANCESTORS];
     return element.closest(list.join(', '));
 }
@@ -67,6 +68,8 @@ export function findTitleInCard(card: HTMLElement, bvid?: string): HTMLElement |
  * 判断元素是否位于需要排除扫描的区域
  */
 export function isInsideExcludedArea(element: HTMLElement): boolean {
+    // 动态面板只放行视频整行，扫描和异步身份校验使用相同规则。
+    if (element.closest(SELECTORS.DYNAMIC_PANEL)) return !element.matches(SELECTORS.DYNAMIC_VIDEO);
     return !!element.closest(SELECTORS.SCANNER.EXCLUDED_AREAS.join(', '));
 }
 
