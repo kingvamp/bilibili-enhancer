@@ -18,9 +18,39 @@ import { SpaceDynamicModule } from './modules/SpaceDynamicModule';
 import { SpaceVideoStatsModule } from './modules/SpaceVideoStats';
 import { FilterEngine } from './services/FilterEngine';
 import { ToolbarManager } from './services/toolbarManager';
+import { BILIBILI_API } from './constants';
 import { SELECTORS } from './constants/selectors';
 import { extensionContext, sendExtensionMessage } from './services/extensionContext';
 import { showToast } from './utils/toast';
+
+/** 顶栏重建或连续触发刷新时，仅允许最后一次请求更新角标。 */
+let watchLaterRequest = 0;
+async function refreshWatchLaterCount(): Promise<void> {
+    if (!extensionContext.isActive() || document.hidden || !document.querySelector('.be-watch-later-count')) return;
+    const request = ++watchLaterRequest;
+    let count = 0;
+    try {
+        const response = await fetch(BILIBILI_API.WATCH_LATER, {
+            credentials: 'include', cache: 'no-store', signal: extensionContext.signal
+        });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const result = await response.json();
+        if (result.code !== -101) {
+            if (result.code !== 0 || !Number.isSafeInteger(result.data?.count) || result.data.count < 0) {
+                throw new Error('无效的稍后再看响应，状态码 ' + result.code);
+            }
+            count = result.data.count;
+        }
+    } catch (error) {
+        if (!extensionContext.isActive()) return;
+        console.warn('[Bilibili Enhancer] 获取稍后再看数量失败', error);
+    }
+    if (request !== watchLaterRequest || !extensionContext.isActive()) return;
+    document.querySelectorAll<HTMLElement>('.be-watch-later-count').forEach(badge => {
+        badge.textContent = count ? String(count) : '';
+        badge.hidden = !count;
+    });
+}
 
 /** 复用动态入口的布局类，独立创建链接，避免继承弹窗及埋点。 */
 function ensureWatchLaterEntry(): void {
@@ -40,12 +70,14 @@ function ensureWatchLaterEntry(): void {
         link.target = '_blank';
         link.rel = 'noopener';
         link.style.whiteSpace = 'nowrap';
-        link.innerHTML = `<svg class="trigger-icon" width="22" height="22" viewBox="0 0 24 24"
+        link.innerHTML = `<span style="position:relative;display:inline-flex"><svg class="trigger-icon" width="22" height="22" viewBox="0 0 24 24"
             fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9.5"/><path d="M10 8l6 4-6 4z"/>
-        </svg><span class="trigger-text">稍后再看</span>`;
+        </svg><span hidden class="be-watch-later-count" style="position:absolute;top:-5px;left:60%;min-width:16px;box-sizing:border-box;padding:0 4px;border-radius:10px;background:#fa5a57;color:white;font:500 12px/16px Arial;text-align:center;pointer-events:none"></span></span><span class="trigger-text">稍后再看</span>`;
+        link.addEventListener('mouseenter', refreshWatchLaterCount, { signal: extensionContext.signal });
         entry.append(link);
         item.after(entry);
+        void refreshWatchLaterCount();
     });
 }
 
@@ -78,6 +110,7 @@ function initializeEnhancements(): void {
     // 就绪后页面可能已稳定，首次挂载不能再依赖下一次 DOM 变化。
     checkPlayer();
     FilterEngine.getInstance().onMutation(ensureWatchLaterEntry);
+    document.addEventListener('visibilitychange', refreshWatchLaterCount, { signal: extensionContext.signal });
     ensureWatchLaterEntry();
 }
 
