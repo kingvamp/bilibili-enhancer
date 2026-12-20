@@ -22,6 +22,30 @@ import { SELECTORS } from './constants/selectors';
 import { extensionContext, sendExtensionMessage } from './services/extensionContext';
 import { showToast } from './utils/toast';
 
+/** 复用动态入口的布局类，独立创建链接，避免继承弹窗及埋点。 */
+function ensureWatchLaterEntry(): void {
+    document.querySelectorAll<HTMLAnchorElement>('.right-entry > li a[href]').forEach(dynamic => {
+        if (dynamic.hostname !== 't.bilibili.com' || dynamic.pathname !== '/') return;
+        const item = dynamic.closest('.right-entry > li');
+        if (!item || item.parentElement?.querySelector(':scope > .be-watch-later')) return;
+
+        const entry = document.createElement('li');
+        entry.className = 'be-watch-later';
+        const link = document.createElement('a');
+        link.className = dynamic.className;
+        link.href = 'https://www.bilibili.com/watchlater/list';
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.style.whiteSpace = 'nowrap';
+        link.innerHTML = `<svg class="right-entry-icon" width="22" height="22" viewBox="0 0 24 24"
+            fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9.5"/><path d="M10 8l6 4-6 4z"/>
+        </svg><span class="right-entry-text">稍后再看</span>`;
+        entry.append(link);
+        item.after(entry);
+    });
+}
+
 /** 统一启动全局模块，所有原生 DOM 写入均位于站点首次挂载之后。 */
 function initializeEnhancements(): void {
     if (!extensionContext.isActive()) return;
@@ -50,6 +74,8 @@ function initializeEnhancements(): void {
     FilterEngine.getInstance().onMutation(checkPlayer);
     // 就绪后页面可能已稳定，首次挂载不能再依赖下一次 DOM 变化。
     checkPlayer();
+    FilterEngine.getInstance().onMutation(ensureWatchLaterEntry);
+    ensureWatchLaterEntry();
 }
 
 /** 先完成一次性设置迁移，再启动筛选与控件；其他增强模块不等待迁移。 */
