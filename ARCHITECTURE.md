@@ -108,4 +108,4 @@ graph TD
 
 内容脚本通过 FilterEngine 跟踪顶栏挂载，FavoriteService 按当前账号查询默认收藏夹的 media_count，快捷收藏成功后通知角标刷新。
 
-Webpack 监听模式将 devReload.js 合入后台，成功写盘后发布 dev-build.json。后台对比自身构建标识，发现新版本时调用 runtime.reload，更新完成后只刷新匹配 B 站域名的标签页。正式构建不注入该入口、标记或额外域名权限。
+Webpack 监听模式将 devReload.js 合入后台，成功写盘后发布 dev-build.json。后台对比自身构建标识，发现新版本时调用 runtime.reload，不查询或刷新标签页。正式构建不注入该入口和标记。

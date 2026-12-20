@@ -20,12 +20,3 @@ async function checkBuild() {
 // 只在开发时保持后台活动，避免没有前台页面时错过构建。
 setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
 setInterval(checkBuild, 2000);
-chrome.runtime.onInstalled.addListener(async ({ reason }) => {
-    if (reason !== 'update') return;
-    const tabs = await chrome.tabs.query({ url: '*://*.bilibili.com/*' });
-    for (const tab of tabs) {
-        if (tab.id !== undefined) {
-            chrome.tabs.reload(tab.id).catch(error => console.warn('[开发重载] 页面刷新失败', error));
-        }
-    }
-});

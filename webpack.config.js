@@ -60,15 +60,7 @@ module.exports = (_, argv) => {
           { from: "src/styles/inlineFilterBar.css", to: "inlineFilterBar.css" },
           { from: "src/popup/popup.html", to: "popup.html" },
           { from: "src/popup/popup.css", to: "popup.css" },
-          {
-            from: "manifest.json", to: "manifest.json",
-            transform(content) {
-              if (!watch) return content;
-              const manifest = JSON.parse(content);
-              manifest.host_permissions.push(...manifest.content_scripts[0].matches);
-              return JSON.stringify(manifest, null, 2);
-            },
-          },
+          { from: "manifest.json", to: "manifest.json" },
           { from: "icons", to: "icons", noErrorOnMissing: true },
         ],
       }),
