@@ -75,7 +75,7 @@ async function refreshFavoriteCount(): Promise<void> {
 function ensureFavoriteBadge(): void {
     document.querySelectorAll<HTMLElement>('a[data-header-fav-entry] > .trigger-icon-wrap').forEach(wrap => {
         if (wrap.querySelector('.be-favorite-count')) return;
-        const badge = document.createElement('span');
+        const badge = document.createElement('div');
         badge.className = 'be-favorite-count';
         badge.hidden = true;
         wrap.append(badge);
@@ -102,10 +102,10 @@ function ensureWatchLaterEntry(): void {
         link.target = '_blank';
         link.rel = 'noopener';
         link.style.whiteSpace = 'nowrap';
-        link.innerHTML = `<span style="position:relative;display:inline-flex"><svg class="trigger-icon" width="22" height="22" viewBox="0 0 24 24"
+        link.innerHTML = `<div class="trigger-icon-wrap"><svg class="trigger-icon" width="22" height="22" viewBox="0 0 24 24"
             fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9.5"/><path d="M10 8l6 4-6 4z"/>
-        </svg><span hidden class="be-watch-later-count"></span></span><span class="trigger-text">稍后再看</span>`;
+        </svg><div hidden class="be-watch-later-count"></div></div><span class="trigger-text">稍后再看</span>`;
         link.addEventListener('mouseenter', refreshWatchLaterCount, { signal: extensionContext.signal });
         entry.append(link);
         item.after(entry);
