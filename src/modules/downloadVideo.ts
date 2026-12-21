@@ -2,7 +2,7 @@
 import { Module } from '../types';
 import { extensionContext } from '../services/extensionContext';
 import { showToast } from '../utils/toast';
-import { DOM_IDS } from '../constants';
+import { DOM_IDS, STORAGE_KEYS } from '../constants';
 import { ToolbarManager } from '../services/toolbarManager';
 import { ICONS } from '../constants/icons';
 
@@ -65,20 +65,20 @@ function renderButton(container: HTMLElement) {
 export const VideoDownloadModule: Module = {
     init: () => {
         if (!extensionContext.isActive()) return;
-        chrome.storage.sync.get(['enable_download_video'], (result) => {
+        chrome.storage.sync.get([STORAGE_KEYS.DOWNLOAD_VIDEO], (result) => {
             const error = chrome.runtime.lastError;
             if (error) {
                 if (!extensionContext.isInvalidationError(error)) console.error('[VideoDownload] 读取设置失败:', error.message);
                 return;
             }
             if (!extensionContext.isActive()) return;
-            isEnabled = (result['enable_download_video'] !== undefined ? result['enable_download_video'] : false) as boolean;
+            isEnabled = (result[STORAGE_KEYS.DOWNLOAD_VIDEO] !== undefined ? result[STORAGE_KEYS.DOWNLOAD_VIDEO] : false) as boolean;
         });
 
         chrome.storage.onChanged.addListener((changes) => {
             if (!extensionContext.isActive()) return;
-            if (changes['enable_download_video']) {
-                isEnabled = changes['enable_download_video'].newValue as boolean;
+            if (changes[STORAGE_KEYS.DOWNLOAD_VIDEO]) {
+                isEnabled = changes[STORAGE_KEYS.DOWNLOAD_VIDEO].newValue as boolean;
                 ToolbarManager.getInstance().refresh();
             }
         });

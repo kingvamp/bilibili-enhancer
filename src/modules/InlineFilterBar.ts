@@ -2,6 +2,7 @@
  * 页面内嵌筛选条：提供常驻控件，沿用既有全局筛选设置及重置语义。
  * 页面位置由 filterBarMount 管理，实际筛选仍由各筛选模块和 FilterEngine 执行。
  */
+import type { SyncSettings, ToggleKey } from '../types/storage';
 import { Module } from '../types';
 import { STORAGE_KEYS } from '../constants';
 import { DEFAULT_CHARGING_FILTER_ENABLED, DEFAULT_FILTER_MODE, readFilterMode } from '../constants/filters';
@@ -9,7 +10,11 @@ import { FILTER_BAR_ID } from '../constants/filterBarPages';
 import { extensionContext, saveExtensionSettings } from '../services/extensionContext';
 import { mountFilterBar } from './filterBarMount';
 
-const BOOLEAN_GROUPS = [
+const BOOLEAN_GROUPS: {
+    label: string;
+    includeCharging: boolean;
+    items: { key: ToggleKey; label: string }[];
+}[] = [
     {
         label: '充电与状态',
         includeCharging: true,
@@ -127,7 +132,7 @@ function bindControls(bar: HTMLElement): void {
     };
 
     /** 原生控件本地变化同步时长输入可用状态，保存与筛选执行复用现有存储通知。 */
-    const save = (key: string, value: unknown) => {
+    const save = <K extends keyof SyncSettings>(key: K, value: SyncSettings[K]) => {
         if (!ready || !extensionContext.isActive()) return;
         void saveExtensionSettings({ [key]: value });
         updateDurationState();
@@ -136,7 +141,7 @@ function bindControls(bar: HTMLElement): void {
     enabled.addEventListener('change', () => save(STORAGE_KEYS.DURATION_FILTER_ENABLE, enabled.checked), options);
     min.addEventListener('input', () => save(STORAGE_KEYS.DURATION_FILTER_MIN, parseInt(min.value) || 0), options);
     max.addEventListener('input', () => save(STORAGE_KEYS.DURATION_FILTER_MAX, parseInt(max.value) || 0), options);
-    mode.addEventListener('change', () => save(STORAGE_KEYS.FILTER_MODE, mode.value), options);
+    mode.addEventListener('change', () => save(STORAGE_KEYS.FILTER_MODE, readFilterMode(mode.value)), options);
     charging.addEventListener('change', () => save(STORAGE_KEYS.CHARGING_FILTER_ENABLE, charging.checked), options);
     booleans.forEach(({ key, input }) => input.addEventListener('change', () => save(key, input.checked), options));
 

@@ -1,4 +1,5 @@
 // 后台统一迁移筛选设置；多个页面共用一次操作，完成后才启动筛选模块。
+import type { SyncSettings } from '../types/storage';
 import { STORAGE_KEYS } from '../constants';
 import { DEFAULT_CHARGING_FILTER_ENABLED, DEFAULT_FILTER_MODE, LEGACY_FILTER_KEYS } from '../constants/filters';
 
@@ -19,7 +20,7 @@ async function migrateSettings(): Promise<void> {
     const values = await chrome.storage.sync.get([
         STORAGE_KEYS.FILTER_MODE, STORAGE_KEYS.CHARGING_FILTER_ENABLE, ...legacyKeys
     ]);
-    const updates: Record<string, unknown> = {};
+    const updates: Partial<SyncSettings> = {};
     if (values[STORAGE_KEYS.FILTER_MODE] === undefined) {
         updates[STORAGE_KEYS.FILTER_MODE] = DEFAULT_FILTER_MODE;
     }

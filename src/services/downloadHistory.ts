@@ -3,6 +3,7 @@
  * 负责与本地下载器服务同步历史记录，并提供查询接口
  */
 
+import { STORAGE_KEYS } from '../constants';
 import { extensionContext, sendExtensionMessage } from './extensionContext';
 
 export class DownloadHistoryService {
@@ -18,8 +19,8 @@ export class DownloadHistoryService {
         // 同步其他页面、下载完成和清空历史的存储变更。
         chrome.storage.onChanged.addListener((changes, area) => {
             if (!extensionContext.isActive()) return;
-            if (area !== 'local' || !changes.download_history) return;
-            this.history = new Set(changes.download_history.newValue as string[] | undefined);
+            if (area !== 'local' || !changes[STORAGE_KEYS.DOWNLOAD_HISTORY]) return;
+            this.history = new Set(changes[STORAGE_KEYS.DOWNLOAD_HISTORY].newValue as string[] | undefined);
             this.loadState = 'ready';
             this.notify();
         });
@@ -37,9 +38,10 @@ export class DownloadHistoryService {
     private async loadFromCache(): Promise<void> {
         try {
             extensionContext.assertActive();
-            const cache = await chrome.storage.local.get(['download_history']);
+            const cache = await chrome.storage.local.get([STORAGE_KEYS.DOWNLOAD_HISTORY]);
             if (!extensionContext.isActive() || this.loadState !== 'loading') return;
-            this.history = new Set(Array.isArray(cache.download_history) ? cache.download_history : []);
+            const history = cache[STORAGE_KEYS.DOWNLOAD_HISTORY];
+            this.history = new Set(Array.isArray(history) ? history : []);
             this.loadState = 'ready';
         } catch (error) {
             if (extensionContext.isInvalidationError(error) || this.loadState !== 'loading') return;
@@ -69,7 +71,7 @@ export class DownloadHistoryService {
     /** 后台确认同步后结束请求，必要时重读此前读取失败的本地记录。 */
     private async requestRefresh(): Promise<void> {
         try {
-            const response = await sendExtensionMessage<{ success: boolean; error?: string }>({ action: 'fetchDownloadHistory' });
+            const response = await sendExtensionMessage({ action: 'fetchDownloadHistory' });
             if (!response?.success) throw new Error(response?.error || '后台未确认下载历史同步成功');
             this.retryCacheRead();
         } catch (error) {

@@ -2,9 +2,18 @@
 
 通过 Bilibili API 和页面 DOM 增强提供筛选、角标、播放器工具及空间动态投稿。
 
+## 扩展入口和构建
+
+- [WXT 入口](https://wxt.dev/guide/essentials/entrypoints)统一管理 `src/entrypoints/content.ts`、`background.ts` 和 `popup/index.html`。`wxt.config.ts` 维护站点权限、图标和最低版本，版本号来自 `package.json`，图标来自 `public/icons`。内容脚本直接引入四份样式，由清单在 `document_idle` 加载。宿主页面增强继续使用原生 DOM，设置页保留独立 HTML 和 CSS。
+- [Vite 仅转译 TypeScript](https://vite.dev/guide/features#typescript)，所以 `scripts/build.mjs` 先执行 `tsc --noEmit`，按 Chrome 102 生成脚本和 CSS。在独立目录完成打包后才切换固定的 `dist`，避免 WXT 清空正在使用的扩展。切换失败恢复原目录。
+- [WXT 开发模式](https://wxt.dev/guide/resources/how-wxt-works#dev-mode)会动态注册内容脚本并[增加开发权限](https://wxt.dev/guide/essentials/config/manifest#permissions)。本项目用 `scripts/watch.mjs` 监听源码、静态资源和全部受检测试及配置文件，串行调用同一构建入口。构建期间又发生修改时丢弃该轮结果并重建，成功后后台通过 `dev-build.json` 识别新版本，仅调用 `chrome.runtime.reload()`。发布版移除开发入口和标记，两种模式均只声明 `storage` 及原有主机权限。
+- 发布 ZIP 通过 WXT 的 `zip()` 同时构建和打包，压缩包与 `dist` 来自同一份发布产物，禁止混入开发重载。
+- [Vitest](https://vitest.dev/guide/features) 直接导入 TypeScript 业务模块，覆盖请求、数据及异常分支。[Playwright](https://playwright.dev/docs/chrome-extensions) 通过独立的持久化 Chromium 上下文验证实际加载后的 manifest、内容脚本、后台、设置面板及监听重载。
+
 ## 核心服务
 
 ### 内容脚本生命周期（src/services/extensionContext.ts）
+- 内容入口将 [WXT 的 ContentScriptContext](https://wxt.dev/guide/essentials/content-scripts#context) 作为唯一的取消控制器，设置页使用独立的 AbortController。WXT 发出的取消和扩展 API 失效都触发同一清理流程。
 - 任务入口、异步结果返回及页面重新激活时检查扩展上下文；首次失效永久取消本页旧实例，停止观察器、轮询、延迟任务与待处理队列，并撤销 DOM 事件监听。
 - 内容端后台消息统一经 `sendExtensionMessage` 处理同步抛错、回调错误和等待期间的取消；设置写入使用 `saveExtensionSettings` 捕获同步与异步失败。普通网络/接口错误不触发停机。
 - 已失效的异步结果不再提交缓存、更新界面或追加业务错误提示。可取消的直接请求共用 AbortSignal；已经交给后台或浏览器的操作不回滚。
@@ -23,7 +32,9 @@
 - 快捷收藏只更新已确认的收藏字段；未知点赞状态不按未点赞处理。
 - 发布已确认互动状态供当前页统计同步，防止较早的查询覆盖本地收藏结果。
 
-### ApiService / background（src/services/api.ts、src/background.ts）
+### ApiService / background（src/services/api.ts、src/entrypoints/background.ts）
+- `src/types/messages.ts` 约束八类后台请求的参数和结果，设置页给当前标签页的关注同步通知独立声明。后台入口同步注册监听，`src/services/backgroundMessages.ts` 校验参数并分发，Chrome 102 使用返回 true 的异步响应方式。
+- `src/types/storage.ts` 和 `src/constants.ts` 定义同步设置及本地数据的键和值类型，保留原有同步区、本地区及账号缓存格式。`src/services/historyOperations.ts` 负责后台历史提交顺序。
 - ApiService 负责内容脚本到后台的消息调用和视频信息转换。
 - background 负责 Bilibili 接口、本地下载器历史及封面图片代理。
 - 快捷收藏保留内容脚本中的直接请求；充电识别统一走后台详情入口，保留登录凭据和风控信号。
@@ -82,7 +93,7 @@
 - InlineFilterBar 用固定控件表渲染和绑定常驻筛选条；四类条件与共用处理方式均跨页同步；界面最前面依次显示同排“视频过滤”小标题和共用处理方式下拉框，充电与状态合为一组，状态和分辨率组均只显示勾选项，关闭时长只禁用范围输入，重置关闭全部条件并恢复默认隐藏。初始读取完成前禁用控件，读取期间的存储更新优先于初始快照。废弃拖动、展开和坐标存储逻辑，旧位置数据不再使用。
 - `filterBarPages.ts` 按主机名和路径定义明确的原生锚点；`filterBarMount.ts` 通过 FilterEngine 的共享 DOM 通知及 Chrome Navigation API 的 `currententrychange` 维护唯一实例，不轮询或修改站点路由。非目标页移除实例的 DOM，返回时复用控件和存储订阅；原生重绘后恢复到指定位置。
 - 筛选条位于列表网格外，空列表不影响操作；投稿统计栏保持原位。稍后再看以原生标题栏的内容盒为对齐基准，测量时扣除边框及内边距，并相对父级内容盒同步筛选条宽度和左边距；ResizeObserver 同时观察标题栏和父级，窗口缩放时同步位置。切换页面清除专用宽度／左边距，其他页面继续使用所在内容区宽度。上下文失效时释放路由、尺寸和存储订阅。
-- `inlineFilterBar.css` 通过独立根 ID 限定筛选条样式，采用无外框、浅底分组及末尾重置的紧凑布局；文字继承页面字体，字号为 14px、颜色使用 B 站 text2，输入占位使用 text3；仅对紧邻筛选条的投稿列表将原生 30px 上边距改为 8px。正常状态不额外占用标题／状态行，设置读取失败时单独提示；manifest 与 Webpack 统一加载新样式。Chrome 最低版本为 102（Navigation API）。
+- `inlineFilterBar.css` 通过独立根 ID 限定筛选条样式，采用无外框、浅底分组及末尾重置的紧凑布局；文字继承页面字体，字号为 14px、颜色使用 B 站 text2，输入占位使用 text3；仅对紧邻筛选条的投稿列表将原生 30px 上边距改为 8px。正常状态不额外占用标题／状态行，设置读取失败时单独提示；样式由内容入口引入。Chrome 最低版本为 102（Navigation API）。
 - HighlightFollowed 每次按当前链接和关注快照增删标记，包含已不再是空间链接的旧标记节点；FilterEngine 同样通知非 BV 链接变化。页面变化、重新激活及同步时检查登录账号，账号切换立即丢弃旧内存关系；关闭或切换账号后丢弃旧响应，存储更新优先于尚未返回的旧读取。
 - Milliseconds 的设置订阅只初始化一次，播放器 DOM 更换时重新挂载元素，移除元素或关闭功能后停止刷新循环。
 - 快捷收藏复用 FilterEngine 的页面变化通知；卡片和播放页按钮分别保留目标身份校验，BV 转 AID 统一在收藏服务执行。
@@ -104,8 +115,6 @@ graph TD
     DS --> API
 ```
 
-## 顶栏数量与开发重载
+## 顶栏数量
 
-内容脚本通过 FilterEngine 跟踪顶栏挂载，FavoriteService 按当前账号查询默认收藏夹的 media_count，快捷收藏成功后通知角标刷新。
-
-Webpack 监听模式将 devReload.js 合入后台，成功写盘后发布 dev-build.json。后台对比自身构建标识，发现新版本时调用 runtime.reload，不查询或刷新标签页。正式构建不注入该入口和标记。
+`src/modules/header.ts` 通过 FilterEngine 跟踪顶栏挂载，FavoriteService 按当前账号查询默认收藏夹的 media_count，快捷收藏成功后通知角标刷新。

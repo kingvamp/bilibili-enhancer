@@ -2,6 +2,7 @@
  * B站 API 服务库：封装后台通信并解析具体业务响应。
  * 视频详情一次返回封面、分辨率、分 P 和充电状态，由 DataCenter 统一缓存。
  */
+import type { BiliResponse, DynamicsPage } from '../types/messages';
 import { sendExtensionMessage } from './extensionContext';
 
 export interface VideoRelation {
@@ -16,30 +17,6 @@ export interface VideoInfo {
     isCharging: boolean;
 }
 
-interface BackgroundResponse<T> {
-    success: boolean;
-    data?: T;
-    error?: string;
-    riskControl?: boolean;
-}
-
-interface BiliResponse<T> {
-    code: number;
-    message?: string;
-    data?: T;
-}
-
-interface VideoInfoData {
-    dimension?: { width: number; height: number };
-    videos?: number;
-    pic?: string;
-    is_upower_exclusive?: boolean;
-    is_upower_video?: boolean;
-    rights?: { elec_pay?: number; arc_pay?: number; is_pay?: number };
-    is_pay?: number | boolean;
-    badge?: string;
-}
-
 /** 详情请求错误携带风控标记，供统一数据入口暂停后续请求。 */
 export class VideoInfoError extends Error {
     constructor(message: string, public readonly riskControl = false) {
@@ -48,15 +25,10 @@ export class VideoInfoError extends Error {
     }
 }
 
-/** 只处理扩展通信边界；业务数据在 await 后解析，异常不会遗漏在回调内。 */
-function sendBackground<T>(request: object): Promise<BackgroundResponse<T>> {
-    return sendExtensionMessage<BackgroundResponse<T>>(request);
-}
-
 export const ApiService = {
     /** 获取视频互动状态；失败交给 DataCenter 保留已确认字段。 */
     async getVideoRelationRaw(bvid: string): Promise<VideoRelation> {
-        const response = await sendBackground<BiliResponse<{ favorite: boolean | number; like: boolean | number }>>({
+        const response = await sendExtensionMessage({
             action: 'fetchVideoRelation', bvid
         });
         if (!response.success) throw new Error(response.error || '获取视频互动状态失败');
@@ -67,7 +39,7 @@ export const ApiService = {
 
     /** 获取完整视频详情，保留原有充电标记的判断规则。 */
     async getVideoInfoRaw(bvid: string): Promise<VideoInfo> {
-        const response = await sendBackground<BiliResponse<VideoInfoData>>({ action: 'fetchVideoInfo', bvid });
+        const response = await sendExtensionMessage({ action: 'fetchVideoInfo', bvid });
         if (!response.success) {
             throw new VideoInfoError(response.error || '获取视频详情失败', response.riskControl === true);
         }
@@ -98,16 +70,17 @@ export const ApiService = {
     },
 
     /** 获取空间动态原始响应，由动态服务处理分页和业务状态。 */
-    async fetchSpaceDynamics(mid: number, offset: string = ''): Promise<any> {
-        const response = await sendBackground<any>({ action: 'fetchSpaceDynamics', mid, offset });
+    async fetchSpaceDynamics(mid: number, offset: string = ''): Promise<BiliResponse<DynamicsPage>> {
+        const response = await sendExtensionMessage({ action: 'fetchSpaceDynamics', mid, offset });
         if (!response.success) throw new Error(response.error || '获取空间动态失败');
         return response.data;
     },
 
     /** 获取封面图片 DataURL，下载失败时保留后台的明确原因。 */
     async fetchImageData(url: string): Promise<string> {
-        const response = await sendBackground<string>({ action: 'fetchImageBlob', url });
-        if (!response.success || !response.data) throw new Error(response.error || '获取封面图片失败');
+        const response = await sendExtensionMessage({ action: 'fetchImageBlob', url });
+        if (!response.success) throw new Error(response.error || '获取封面图片失败');
+        if (!response.data) throw new Error('获取封面图片失败');
         return response.data;
     }
 };

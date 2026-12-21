@@ -1,4 +1,6 @@
 // 后台统一同步关注列表；内容脚本共用账号缓存结构，通过存储通知更新高亮。
+import type { LocalData } from '../types/storage';
+
 const CACHE_PREFIX = 'follow_list_cache:';
 const CACHE_TIME = 24 * 60 * 60 * 1000;
 const PAGE_SIZE = 50;
@@ -14,7 +16,7 @@ export interface FollowListSnapshot {
 const pendingSyncs = new Map<string, Promise<FollowListSnapshot>>();
 
 /** 每个账号独立保存完整快照，不再读取没有账号归属的旧列表。 */
-export function getFollowListStorageKey(uid: string): string {
+export function getFollowListStorageKey(uid: string): `follow_list_cache:${string}` {
     return `${CACHE_PREFIX}${uid}`;
 }
 
@@ -82,6 +84,6 @@ async function fetchFollowList(uid: string): Promise<FollowListSnapshot> {
     }
 
     const snapshot: FollowListSnapshot = { uid, list: [...followed], updatedAt: Date.now() };
-    await chrome.storage.local.set({ [getFollowListStorageKey(uid)]: snapshot });
+    await chrome.storage.local.set({ [getFollowListStorageKey(uid)]: snapshot } satisfies Partial<LocalData>);
     return snapshot;
 }

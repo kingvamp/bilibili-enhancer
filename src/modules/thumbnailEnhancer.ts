@@ -14,7 +14,7 @@ import { showToast } from '../utils/toast';
 import { extensionContext } from '../services/extensionContext';
 
 let isRunning = false;
-let lastUrl = location.href;
+let lastUrl: string;
 let refreshTimer: number | undefined;
 const settings: ThumbnailSettings = {
     enableStatus: true,
@@ -39,6 +39,7 @@ function updateStyles() {
 function start() {
     if (!extensionContext.isActive() || isRunning) return;
     isRunning = true;
+    lastUrl = location.href;
 
     updateStyles();
 

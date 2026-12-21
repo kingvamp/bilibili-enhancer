@@ -1,4 +1,6 @@
 // 内容脚本的统一生命周期：失效后取消旧任务、拒绝后台通信，并在页面提示一次刷新。
+import type { Action, BackgroundRequest, BackgroundResponse } from '../types/messages';
+import type { SyncSettings } from '../types/storage';
 import { showToast } from '../utils/toast';
 
 const INVALIDATED_MESSAGE = 'Extension context invalidated.';
@@ -14,10 +16,15 @@ export class ExtensionContextInvalidatedError extends Error {
 }
 
 class ExtensionContext {
-    private controller = new AbortController();
+    private controller?: AbortController;
     private cleanups = new Set<() => void>();
 
-    constructor() {
+    /** 内容脚本直接使用 WXT 的取消信号；设置页由自己的入口传入控制器。 */
+    public start(controller: AbortController): void {
+        if (this.controller) throw new Error('扩展上下文重复初始化');
+        this.controller = controller;
+        if (controller.signal.aborted) return this.cleanup();
+        controller.signal.addEventListener('abort', () => this.cleanup(), { once: true });
         // 页面重新激活时也检查一次，静止的后台标签页无需额外轮询。
         window.addEventListener('focus', () => this.isActive(), { signal: this.signal });
         document.addEventListener('visibilitychange', () => {
@@ -27,6 +34,7 @@ class ExtensionContext {
 
     /** DOM 监听和直接 fetch 共用同一个不可恢复的取消信号。 */
     public get signal(): AbortSignal {
+        if (!this.controller) throw new Error('尚未初始化扩展上下文');
         return this.controller.signal;
     }
 
@@ -45,7 +53,7 @@ class ExtensionContext {
 
     /** 注册观察器、计时器和队列的同步清理；失效后注册也立即执行。 */
     public onInvalidated(cleanup: () => void): () => void {
-        if (this.signal.aborted) {
+        if (this.controller?.signal.aborted) {
             cleanup();
             return () => {};
         }
@@ -67,7 +75,10 @@ class ExtensionContext {
     /** 先永久标记取消，再释放各模块任务，避免清理过程中重新排队。 */
     private invalidate(): void {
         if (this.signal.aborted) return;
-        this.controller.abort(new ExtensionContextInvalidatedError());
+        this.controller!.abort(new ExtensionContextInvalidatedError());
+    }
+
+    private cleanup(): void {
         for (const cleanup of this.cleanups) {
             try {
                 cleanup();
@@ -96,7 +107,7 @@ class ExtensionContext {
 export const extensionContext = new ExtensionContext();
 
 /** 页面设置写入也处理异步失败，避免失效时留下未处理的 Promise 拒绝。 */
-export async function saveExtensionSettings(items: Record<string, unknown>): Promise<void> {
+export async function saveExtensionSettings(items: Partial<SyncSettings>): Promise<void> {
     try {
         extensionContext.assertActive();
         await chrome.storage.sync.set(items);
@@ -108,7 +119,10 @@ export async function saveExtensionSettings(items: Record<string, unknown>): Pro
 }
 
 /** 统一消息边界：覆盖同步抛错、回调错误和等待响应期间的上下文失效。 */
-export function sendExtensionMessage<T>(request: object): Promise<T> {
+export function sendExtensionMessage<A extends Action>(
+    request: BackgroundRequest<A> & { action: A }
+): Promise<BackgroundResponse<A>> {
+    type T = BackgroundResponse<A>;
     return new Promise((resolve, reject) => {
         extensionContext.assertActive();
         let settled = false;

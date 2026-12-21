@@ -1,4 +1,5 @@
 // 动态视频的数据获取与会话缓存，分页状态由 SpaceDynamicModule 显式持有。
+import type { DynamicItem } from '../types/messages';
 import { ApiService } from './api';
 import { extensionContext } from './extensionContext';
 import { extractBvid } from '../utils/dom';
@@ -84,19 +85,20 @@ export const DynamicVideoService = {
     /**
      * 将原始动态列表映射为视频格式
      */
-    mapDynamicsToVideos(items: any[]): BiliDynamicVideo[] {
+    mapDynamicsToVideos(items: DynamicItem[]): BiliDynamicVideo[] {
         const videos: BiliDynamicVideo[] = [];
 
         for (const item of items) {
             const major = item.modules?.module_dynamic?.major;
-            const type = major?.type;
+            if (!major) continue;
+            const type = major.type;
             
             // 支持多种视频类型：ARCHIVE, UGC_SEASON, PGC
             if (type !== 'MAJOR_TYPE_ARCHIVE' && type !== 'MAJOR_TYPE_UGC_SEASON' && type !== 'MAJOR_TYPE_PGC') {
                 continue;
             }
 
-            let archiveData: any = null;
+            let archiveData;
             if (type === 'MAJOR_TYPE_ARCHIVE') {
                 archiveData = major.archive;
             } else if (type === 'MAJOR_TYPE_UGC_SEASON') {
@@ -114,11 +116,11 @@ export const DynamicVideoService = {
             }
 
             videos.push({
-                bvid: archiveData.bvid || extractBvid(archiveData.jump_url) || '',
+                bvid: archiveData.bvid || extractBvid(archiveData.jump_url ?? null) || '',
                 title: archiveData.title,
                 cover: archiveData.cover,
                 duration: archiveData.duration_text || '',
-                pubDate: item.modules?.module_author?.pub_ts * 1000 || 0,
+                pubDate: (item.modules?.module_author?.pub_ts ?? 0) * 1000,
                 playCount: archiveData.stat?.play || archiveData.stat?.view || '0',
                 danmakuCount: archiveData.stat?.danmaku || '0',
                 author: item.modules?.module_author?.name || ''

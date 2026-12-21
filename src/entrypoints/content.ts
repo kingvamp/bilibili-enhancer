@@ -1,0 +1,132 @@
+// 等待站点接管服务端 DOM 后启动增强模块，避免首次挂载重建页面及顶栏。
+import { defineContentScript } from 'wxt/utils/define-content-script';
+import '../styles/thumbnail.css';
+import '../styles/favorite.css';
+import '../styles/toolbar.css';
+import '../styles/inlineFilterBar.css';
+import { RotationModule } from '../modules/rotation';
+import { ScreenshotModule } from '../modules/screenshot';
+import { MillisecondsModule } from '../modules/milliseconds';
+import { CoverPreviewModule } from '../modules/coverPreview';
+import { HighlightFollowedModule } from '../modules/highlightFollowed';
+import { CoverDownloadModule } from '../modules/coverDownload';
+import { SubtitleDownloadModule } from '../modules/subtitleDownload';
+import { ThumbnailEnhancerModule } from '../modules/thumbnailEnhancer';
+import { VideoDownloadModule } from '../modules/downloadVideo';
+import { ChargingBlockerModule } from '../modules/chargingBlocker';
+import { DurationFilterModule } from '../modules/durationFilter';
+import { OneClickFavoriteModule } from '../modules/oneClickFavorite';
+import { InlineFilterBarModule } from '../modules/InlineFilterBar';
+import { InteractionFilterModule } from '../modules/interactionFilter';
+import { ResolutionFilterModule } from '../modules/resolutionFilter';
+import { SpaceDynamicModule } from '../modules/SpaceDynamicModule';
+import { SpaceVideoStatsModule } from '../modules/SpaceVideoStats';
+import { FilterEngine } from '../services/FilterEngine';
+import { ToolbarManager } from '../services/toolbarManager';
+import { initializeHeader } from '../modules/header';
+import { SELECTORS } from '../constants/selectors';
+import { extensionContext, sendExtensionMessage } from '../services/extensionContext';
+import { showToast } from '../utils/toast';
+
+/** 统一启动全局模块，所有原生 DOM 写入均位于站点首次挂载之后。 */
+function initializeEnhancements(): void {
+    if (!extensionContext.isActive()) return;
+
+    // 封面预览不依赖播放器，其他全局模块继续按既有顺序启动。
+    CoverPreviewModule.init();
+    HighlightFollowedModule.init();
+    ThumbnailEnhancerModule.init();
+    void initializeFilters();
+    OneClickFavoriteModule.init();
+    SpaceDynamicModule.init();
+    SpaceVideoStatsModule.init();
+    MillisecondsModule.init();
+
+    // 保留工具栏的既有延后启动，先注册按钮，避免首次刷新时遗漏按钮。
+    const toolbarTimer = window.setTimeout(() => {
+        if (!extensionContext.isActive()) return;
+        CoverDownloadModule.init();
+        SubtitleDownloadModule.init();
+        VideoDownloadModule.init();
+        ToolbarManager.getInstance().startObserver();
+    }, 2000);
+    extensionContext.onInvalidated(() => window.clearTimeout(toolbarTimer));
+
+    // 通过 FilterEngine 的统一 Observer 监听 DOM 变化，因为 B 站是单页应用(SPA)，播放器可能是后加载出来的
+    FilterEngine.getInstance().onMutation(checkPlayer);
+    // 就绪后页面可能已稳定，首次挂载不能再依赖下一次 DOM 变化。
+    checkPlayer();
+    initializeHeader();
+}
+
+/** 先完成一次性设置迁移，再启动筛选与控件；其他增强模块不等待迁移。 */
+async function initializeFilters(): Promise<void> {
+    try {
+        const result = await sendExtensionMessage({ action: 'initializeFilterSettings' });
+        extensionContext.assertActive();
+        if (!result.success) throw new Error(result.error || '初始化筛选设置失败');
+        ChargingBlockerModule.init();
+        DurationFilterModule.init();
+        InteractionFilterModule.init();
+        ResolutionFilterModule.init();
+        InlineFilterBarModule.init();
+    } catch (error) {
+        if (extensionContext.isInvalidationError(error)) return;
+        console.error('[Bilibili Enhancer] 启动筛选失败:', error);
+        showToast('筛选设置初始化失败，请刷新页面重试');
+    }
+}
+
+/** 仅在原生控制栏存在时挂载播放器工具，后续节点替换复用同一入口。 */
+function checkPlayer(): void {
+    if (!extensionContext.isActive()) return;
+    const controls = document.querySelector('.bpx-player-control-bottom-right') ||
+        document.querySelector('.bilibili-player-video-control-bottom-right');
+    if (!(controls instanceof HTMLElement)) return;
+    RotationModule.init(controls);
+    ScreenshotModule.init(controls);
+
+    // 修复跨域。
+    const video = document.querySelector('video');
+    if (video && !video.getAttribute('crossOrigin')) {
+        video.setAttribute('crossOrigin', 'anonymous');
+    }
+}
+
+/** 等待服务端根节点完成接管；没有待接管标记的页面直接启动。 */
+function initializeWhenPageReady(): void {
+    if (!extensionContext.isActive()) return;
+    const { ROOT, SSR_ATTRIBUTE } = SELECTORS.PAGE_LIFECYCLE;
+    const isPending = () => document.querySelector(ROOT)?.hasAttribute(SSR_ATTRIBUTE) === true;
+    if (!isPending()) {
+        initializeEnhancements();
+        return;
+    }
+
+    console.info('[Bilibili Enhancer] 等待 B 站完成服务端页面挂载后启动增强功能。');
+    const observer = new MutationObserver(() => {
+        if (!extensionContext.isActive() || isPending()) return;
+        observer.disconnect();
+        // Vue 在同步挂载过程中移除标记；观察通知在该调用栈结束后派发。
+        initializeEnhancements();
+    });
+    extensionContext.onInvalidated(() => observer.disconnect());
+    // 同时覆盖原根移除标记和根节点被替换，不以固定等待时间推测就绪。
+    observer.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: [SSR_ATTRIBUTE]
+    });
+}
+
+export default defineContentScript({
+    matches: ['*://*.bilibili.com/*'],
+    runAt: 'document_idle',
+    cssInjectionMode: 'manifest',
+    noScriptStartedPostMessage: true,
+    main(ctx) {
+        extensionContext.start(ctx);
+        initializeWhenPageReady();
+    }
+});

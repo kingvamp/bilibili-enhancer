@@ -1,4 +1,4 @@
-// src/constants.ts
+// 页面、后台和设置面板共享的存储键、DOM 标识和接口地址。
 
 // 定义封面预览的宽度 (单位: px)
 // 高度会在代码中根据 16:9 比例自动计算
@@ -11,6 +11,8 @@ export const COVER_SIZES: Record<string, number> = {
 // 存储 Key 也建议放在这里，防止写错
 export const STORAGE_KEYS = {
     MS_DISPLAY: 'enable_ms_display',
+    DOWNLOAD_VIDEO: 'enable_download_video',
+    DOWNLOAD_HISTORY: 'download_history',
     COVER_SIZE: 'cover_preview_size',
     HIGHLIGHT: 'enable_highlight_follow',
 
@@ -46,7 +48,7 @@ export const STORAGE_KEYS = {
     FILTER_RESOLUTION_1080P: 'filter_res_1080p',
     FILTER_RESOLUTION_720P: 'filter_res_720p',
     FILTER_RESOLUTION_SD: 'filter_res_sd'
-};
+} as const;
 
 // === 新增：DOM 元素 ID 常量 ===
 export const DOM_IDS = {
@@ -78,6 +80,8 @@ export const BILIBILI_API = {
     FAVORITE_FOLDERS: 'https://api.bilibili.com/x/v3/fav/folder/created/list-all',
     WATCH_LATER: 'https://api.bilibili.com/x/v2/history/toview',
     NAV: 'https://api.bilibili.com/x/web-interface/nav',
+    VIDEO_RELATION: 'https://api.bilibili.com/x/web-interface/archive/relation',
+    SPACE_DYNAMICS: 'https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/space',
     VIDEO_VIEW: 'https://api.bilibili.com/x/web-interface/view',
     PGC_SEASON: 'https://api.bilibili.com/pgc/view/web/season',
     PLAYER_WBI_V2: 'https://api.bilibili.com/x/player/wbi/v2',

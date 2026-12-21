@@ -1,4 +1,5 @@
 // 根据当前账号的关注快照协调页面高亮；复用 FilterEngine 通知和后台同步服务。
+import { SYNC_FOLLOW_LIST, type PageMessage } from '../types/messages';
 import { Module } from '../types';
 import { showToast } from '../utils/toast';
 import { SELECTORS } from '../constants/selectors';
@@ -100,7 +101,7 @@ async function syncFollowList(force: boolean): Promise<void> {
     const observedCacheVersion = cacheVersion;
     if (force) showToast('🔄 开始同步关注列表...');
     try {
-        const response = await sendExtensionMessage<{ success: boolean; data?: unknown; error?: string }>({
+        const response = await sendExtensionMessage({
             action: 'fetchFollowList', vmid: uid, force
         });
         if (!extensionContext.isActive()) return;
@@ -188,9 +189,9 @@ export const HighlightFollowedModule: Module = {
         });
 
         // Popup 只需通知当前页面；后台提交后所有标签页都会收到同一份快照。
-        chrome.runtime.onMessage.addListener(request => {
+        chrome.runtime.onMessage.addListener((request: PageMessage) => {
             if (!extensionContext.isActive()) return;
-            if (request.action !== 'forceUpdateFollowList') return;
+            if (request?.action !== SYNC_FOLLOW_LIST) return;
             if (isRunning) void syncFollowList(true);
             else showToast('请先开启高亮功能');
         });

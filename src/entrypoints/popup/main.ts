@@ -1,16 +1,22 @@
 // 设置面板绑定及下载历史操作；历史展示复用 DownloadHistoryService 的本地存储订阅。
-import { STORAGE_KEYS } from '../constants';
-import { DownloadHistoryService } from '../services/downloadHistory';
+import { STORAGE_KEYS } from '../../constants';
+import { DownloadHistoryService } from '../../services/downloadHistory';
+
+import { extensionContext, saveExtensionSettings, sendExtensionMessage } from '../../services/extensionContext';
+import { SYNC_FOLLOW_LIST, type PageMessage } from '../../types/messages';
+import type { ToggleKey } from '../../types/storage';
+
+extensionContext.start(new AbortController());
 
 // === 1. 辅助函数 ===
-function setupToggle(element: HTMLInputElement | null, key: string, defaultValue: boolean = true) {
+function setupToggle(element: HTMLInputElement | null, key: ToggleKey, defaultValue: boolean = true) {
     if (!element) return;
     chrome.storage.sync.get([key], (result) => {
         const val = (result[key] !== undefined ? result[key] : defaultValue) as boolean;
         element.checked = val;
     });
     element.addEventListener('change', () => {
-        chrome.storage.sync.set({ [key]: element.checked });
+        void saveExtensionSettings({ [key]: element.checked });
     });
 }
 
@@ -47,7 +53,7 @@ setupToggle(toggleHighlight, STORAGE_KEYS.HIGHLIGHT);
 setupToggle(toggleThumbRes, STORAGE_KEYS.THUMB_RES);
 setupToggle(toggleThumbPCount, STORAGE_KEYS.THUMB_PCOUNT);
 setupToggle(toggleThumbDownloaded, STORAGE_KEYS.THUMB_DOWNLOADED);
-setupToggle(toggleDownloadVideo, 'enable_download_video', false);
+setupToggle(toggleDownloadVideo, STORAGE_KEYS.DOWNLOAD_VIDEO, false);
 
 // === 4. 初始化封面尺寸选择 (Radio) ===
 if (coverRadios.length > 0) {
@@ -62,7 +68,10 @@ if (coverRadios.length > 0) {
     coverRadios.forEach((radio) => {
         radio.addEventListener('change', (e) => {
             const target = e.target as HTMLInputElement;
-            chrome.storage.sync.set({ [STORAGE_KEYS.COVER_SIZE]: target.value });
+            const size = target.value;
+            if (size === 'off' || size === 'small' || size === 'medium' || size === 'large') {
+                void saveExtensionSettings({ [STORAGE_KEYS.COVER_SIZE]: size });
+            }
         });
     });
 }
@@ -91,9 +100,9 @@ if (statusRadios.length > 0) {
             const val = target.value;
 
             if (val === 'off') {
-                chrome.storage.sync.set({ [STORAGE_KEYS.THUMB_STATUS]: false });
-            } else {
-                chrome.storage.sync.set({
+                void saveExtensionSettings({ [STORAGE_KEYS.THUMB_STATUS]: false });
+            } else if (val === 'text' || val === 'triangle') {
+                void saveExtensionSettings({
                     [STORAGE_KEYS.THUMB_STATUS]: true,
                     [STORAGE_KEYS.THUMB_STYLE]: val
                 });
@@ -124,7 +133,8 @@ if (btnUpdate) {
 
         chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
             if (tabs[0] && tabs[0].id) {
-                chrome.tabs.sendMessage(tabs[0].id, { action: 'forceUpdateFollowList' });
+                void chrome.tabs.sendMessage(tabs[0].id, { action: SYNC_FOLLOW_LIST } satisfies PageMessage)
+                    .catch(error => console.error('[Popup] 通知当前页面同步关注列表失败:', error));
             }
         });
 
@@ -154,7 +164,7 @@ async function changeDownloadHistory(action: 'fetchDownloadHistory' | 'clearDown
     button.innerText = isClear ? '清理中...' : '同步中...';
     button.disabled = true;
     try {
-        const response = await chrome.runtime.sendMessage({ action });
+        const response = await sendExtensionMessage({ action });
         if (!response?.success) throw new Error(response?.error || '后台未确认操作成功');
         downloadHistory.retryCacheRead();
     } catch (error) {

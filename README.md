@@ -2,9 +2,10 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 ![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=flat&logo=typescript&logoColor=white)
-![Webpack](https://img.shields.io/badge/Webpack-8DD6F9?style=flat&logo=webpack&logoColor=black)
+![WXT](https://img.shields.io/badge/WXT-46d97b?style=flat&logoColor=black)
+![Vite](https://img.shields.io/badge/Vite-646CFF?style=flat&logo=vite&logoColor=white)
 
-基于 TypeScript 和 Manifest V3 开发的 Chrome 102+ 浏览器扩展，全方位提升 Bilibili 网页版的使用体验。
+基于 WXT、Vite、TypeScript 和 Manifest V3 开发的 Chrome 102+ 浏览器扩展，全方位提升 Bilibili 网页版的使用体验。
 
 它集成了 **缩略图信息增强**、**封面工具箱**、**播放器增强**、**社交关系辅助** 以及 **视频下载与自动化** 五大核心模块。
 
@@ -120,17 +121,35 @@
 4.  点击 **"加载已解压的扩展程序"**，选择 `zip` 解压目录。
 
 ### 从源码构建
-在项目根目录执行：
+
+使用 Node.js 22.12+（22 系列）、24 或 26 及以上版本，使用 npm 安装锁定的开发依赖。
 
 ```powershell
 npm ci
-npx tsc --noEmit
 npm run build
 ```
 
-已安装依赖时可跳过 `npm ci`。构建结果位于项目的 `dist` 目录；在 Chrome 扩展管理页选择“加载已解压的扩展程序”并加载该目录。后续重新构建后，点击扩展的“重新加载”，再刷新 Bilibili 页面。
+在 Chrome 的 `chrome://extensions/` 打开开发者模式，加载项目根目录下的 **`dist`**。从旧版升级时保留已加载的同一路径，在扩展管理页重载一次即可。不要加载 `.output` 或 `.wxt`。
 
-开发时运行 `npm run watch`，首次构建后在扩展管理页加载或重新加载 `dist`。后续成功构建只自动重载扩展。已打开的标签页保持原状，手动刷新需要启用新版功能的页面即可。修改 Webpack 配置需要重启监听。发布前停止监听，执行 `npm run build` 并手动重载一次，正式版不包含自动重载。运行 `node --test *.test.cjs` 检查顶栏角标和重载逻辑。
+### 开发与发布
+
+- `npm run watch` 监听源码、静态资源、测试和构建配置。首次运行时，如原先加载的是发布版，在扩展管理页重载一次。之后构建成功只重载扩展，已打开的 B 站页面保持原状，手动刷新后启用新脚本。修改监听脚本或安装依赖后重启监听。
+- `npm run build` 先执行严格类型检查，再用 WXT 和 Vite 构建发布版。发布版不包含开发重载和构建标记。
+- 发布前停止监听，运行 `npm run zip` 完成同样的类型检查和构建，在更新 `dist` 的同时生成 `.output/bilibili-enhancer-<版本>-chrome.zip`。
+- 两种模式都使用项目根目录下的同一个 `dist`。类型检查或打包失败时保留上次成功产物。由监听版切换为发布版后，在 Chrome 扩展管理页手动重载一次。
+
+### 测试
+
+```powershell
+npm run typecheck
+npm test
+npx playwright install chromium
+npm run verify
+```
+
+- `npm test` 运行 Vitest 单元测试，直接导入业务模块。
+- `npm run verify` 依次执行发布构建（含类型检查）、单元测试和 Playwright 回归，请先停止监听。安装匹配版本的 Chromium 后也可在已有发布构建上单独运行 `npm run test:e2e`。
+- 浏览器用例在独立配置目录加载真实扩展，模拟站点页面和接口，检查顶栏、设置面板、跨页同步、节点复用、SPA 路由以及重载。监听测试在 `test-results` 内的隔离副本验证类型错误、打包失败和修正，不修改工作区源码。登录实站、下载器联动及最低版本 Chrome 仍需分别进行实际环境验证。
 
 扩展重新加载或停用后，已打开网页中的旧脚本检测到失效时会停止增强任务，并只提示一次刷新页面；后台标签页切回时再显示提示。刷新网页后才会加载当前扩展的内容脚本。
 
@@ -149,7 +168,7 @@ npm run build
 - 缩略图使用固定角标调用，视频信息、封面和充电识别共用详情缓存与在途请求，统一处理风控冷却。
 - 卡片筛选、缩略图和快捷收藏复用页面变化通知，卡片复用时丢弃旧结果；下载、互动及充电状态通过订阅更新，移除筛选引擎定时全页扫描。
 - 动态投稿直接保存原始视频数据和分页位置，初始加载与加载更多共用批次获取逻辑。
-- 详细模块职责及调用关系见 [ARCHITECTURE.md](ARCHITECTURE.md)。本轮不新增依赖、不更改构建命令。
+- 模块边界、调用关系和构建选型见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 🔍 搜索记录
 

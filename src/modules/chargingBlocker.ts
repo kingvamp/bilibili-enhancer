@@ -11,13 +11,12 @@ import { ChargingService } from './charging/ChargingService';
 import { ChargingUI } from './charging/ChargingUI';
 import { ChargingScanner } from './charging/ChargingScanner';
 
-const service = ChargingService.getInstance();
-const ui = new ChargingUI();
-const scanner = new ChargingScanner(service, ui);
-
 export const ChargingBlockerModule: Module = {
   init: () => {
     if (!extensionContext.isActive()) return;
+    const service = ChargingService.getInstance();
+    const ui = new ChargingUI();
+    const scanner = new ChargingScanner(service, ui);
     ui.injectStyle();
     service.onBlock(() => {
       ui.showToast('已触发 B 站风控，充电视频拦截部分功能将暂停 10 分钟以保护账号安全。');

@@ -1,4 +1,5 @@
 // 统一执行快捷收藏，并通过 DataCenter 和订阅事件同步卡片及播放页状态。
+import type { LocalData } from '../types/storage';
 import { BILIBILI_API, STORAGE_KEYS } from '../constants';
 import { VideoDataCenter } from './DataCenter';
 import { bvToAv } from '../bilibili';
@@ -84,7 +85,7 @@ export class FavoriteService {
                 const defaultFolder = folders.find(f => f.title === '默认收藏夹') || folders[0];
                 if (defaultFolder) {
                     this.defaultFolderId = defaultFolder.id.toString();
-                    chrome.storage.local.set({ [STORAGE_KEYS.DEFAULT_FAV_FOLDER_ID]: this.defaultFolderId }).catch(error => {
+                    chrome.storage.local.set({ [STORAGE_KEYS.DEFAULT_FAV_FOLDER_ID]: this.defaultFolderId } satisfies Partial<LocalData>).catch(error => {
                         if (extensionContext.isInvalidationError(error)) return;
                         console.error('[FavoriteService] 保存默认收藏夹失败:', error);
                     });
